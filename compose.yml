@@ -74,6 +74,196 @@ services:
     profiles: ["estaciones"]
     stdin_open: true
     tty: true
+
+  # ================= ESTACIÓN WS-03 =====================
+  ws3-monitor:
+    <<: *app
+    container_name: WS_M3
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9103 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-03 LakeView"
+    profiles: ["estaciones"]
+
+  ws3-engine:
+    <<: *app
+    depends_on: [ws3-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws3-monitor 9103 WS-03"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-04 =====================
+  ws4-monitor:
+    <<: *app
+    container_name: WS_M4
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9104 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-04 SunsetHill"
+    profiles: ["estaciones"]
+
+  ws4-engine:
+    <<: *app
+    depends_on: [ws4-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws4-monitor 9104 WS-04"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-05 =====================
+  ws5-monitor:
+    <<: *app
+    container_name: WS_M5
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9105 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-05 GreenValley"
+    profiles: ["estaciones"]
+
+  ws5-engine:
+    <<: *app
+    depends_on: [ws5-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws5-monitor 9105 WS-05"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-06 =====================
+  ws6-monitor:
+    <<: *app
+    container_name: WS_M6
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9106 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-06 OakGrove"
+    profiles: ["estaciones"]
+
+  ws6-engine:
+    <<: *app
+    depends_on: [ws6-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws6-monitor 9106 WS-06"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-07 =====================
+  ws7-monitor:
+    <<: *app
+    container_name: WS_M7
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9107 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-07 MapleSquare"
+    profiles: ["estaciones"]
+
+  ws7-engine:
+    <<: *app
+    depends_on: [ws7-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws7-monitor 9107 WS-07"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-08 =====================
+  ws8-monitor:
+    <<: *app
+    container_name: WS_M8
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9108 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-08 PineRidge"
+    profiles: ["estaciones"]
+
+  ws8-engine:
+    <<: *app
+    depends_on: [ws8-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws8-monitor 9108 WS-08"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-09 =====================
+  ws9-monitor:
+    <<: *app
+    container_name: WS_M9
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9109 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-09 CedarPoint"
+    profiles: ["estaciones"]
+
+  ws9-engine:
+    <<: *app
+    depends_on: [ws9-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws9-monitor 9109 WS-09"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-10 =====================
+  ws10-monitor:
+    <<: *app
+    container_name: WS_M10
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9110 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-10 HarborBay"
+    profiles: ["estaciones"]
+
+  ws10-engine:
+    <<: *app
+    depends_on: [ws10-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws10-monitor 9110 WS-10"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-11 =====================
+  ws11-monitor:
+    <<: *app
+    container_name: WS_M11
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9111 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-11 StonePark"
+    profiles: ["estaciones"]
+
+  ws11-engine:
+    <<: *app
+    depends_on: [ws11-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws11-monitor 9111 WS-11"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
+
+  # ================= ESTACIÓN WS-12 =====================
+  ws12-monitor:
+    <<: *app
+    container_name: WS_M12
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      APP_ARGS: "9112 ${CENTRAL_HOST} ${CENTRAL_PORT} WS-12 WillowCreek"
+    profiles: ["estaciones"]
+
+  ws12-engine:
+    <<: *app
+    depends_on: [ws12-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} ws12-monitor 9112 WS-12"
+    profiles: ["estaciones"]
+    stdin_open: true
+    tty: true
     
   # ===================== OPERARIOS ======================
   fo1:
@@ -92,6 +282,106 @@ services:
     environment:
       MAIN_CLASS: UA_SD.WM_FO.WM_FO
       APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-02 /app/servicios/servicios_fo2.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+    
+  fo3:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-03 /app/servicios/servicios_fo3.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo4:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-04 /app/servicios/servicios_fo4.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo5:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-05 /app/servicios/servicios_fo5.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo6:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-06 /app/servicios/servicios_fo6.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo7:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-07 /app/servicios/servicios_fo7.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo8:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-08 /app/servicios/servicios_fo8.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo9:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-09 /app/servicios/servicios_fo9.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo10:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-10 /app/servicios/servicios_fo10.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo11:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-11 /app/servicios/servicios_fo11.txt"
+    profiles: ["operarios"]
+    stdin_open: true
+    tty: true
+
+  fo12:
+    <<: *app
+    volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_FO.WM_FO
+      APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-12 /app/servicios/servicios_fo12.txt"
     profiles: ["operarios"]
     stdin_open: true
     tty: true
