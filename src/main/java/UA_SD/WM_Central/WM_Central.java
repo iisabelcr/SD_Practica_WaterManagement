@@ -22,6 +22,7 @@ import org.apache.kafka.common.serialization.StringSerializer;
 
 import java.time.Duration;
 
+
 public class WM_Central {
     //Se usan colecciones seguras para hilos porque las tocan el menú, los dos consumidores de Kafka y un hilo por cliente
     private List<Estacion> estaciones;
@@ -65,7 +66,20 @@ public class WM_Central {
             this.estaciones = new CopyOnWriteArrayList<>(estaciones);
         }
     }
+    public void iniciar_API_Central(String puerto) {
+        try {
+            // Ejecuta: node server.js <puerto>
+            ProcessBuilder pb = new ProcessBuilder("node", "server.js", puerto);
 
+            // Muestra los mensajes de Node en la consola de Java
+            pb.inheritIO();
+
+            // Arranca el servidor en segundo plano
+            pb.start();
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
     public void menu(){
         Thread hiloConsoleMenu = new Thread(new Runnable() {
             @Override
@@ -168,14 +182,17 @@ public class WM_Central {
     public KafkaProducer<String, String> getProducer() {
         return producer;
     }
+    //El puerto de la API_PORT se envia?¿ por parametros?
     public static void main(String[] args){
         String puerto;
         String ipKafka;
         String puertoKafka;
+        String puertoapicentral;
 
         try {
+            // Validamos que se pasen los 3 parámetros mínimos exigidos no se si son 3 o 4 por ahora son 4
             // Validamos que se pasen los 3 parámetros mínimos exigidos
-            if (args.length < 3) {
+            if (args.length < 4) {
                 System.out.println("Indicame el puerto_socket ip_broker_kafka puerto_broker_kafka");
                 System.exit(1);// Detiene la ejecución limpia y controlada si faltan argumentos
             }
@@ -183,6 +200,8 @@ public class WM_Central {
             puerto = args[0];
             ipKafka = args[1];
             puertoKafka = args[2];
+            //Sigo sin saber si se le pasa la api
+            puertoapicentral=args[4];
 
             DatabaseManager.initDatabase();
             WM_Central central = new WM_Central();
@@ -210,6 +229,8 @@ public class WM_Central {
             central.incioconsumidorkafkaengine(ipKafka, puertoKafka, "engine_central");
 
             central.menu();
+            //Aqui empieza la practica 2
+            central.iniciar_API_Central(puertoapicentral);
             try {
                 new WebPanel(central, WebPanel.puertoPorDefecto()).iniciar();
             } catch (IOException e) {
