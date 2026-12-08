@@ -24,6 +24,15 @@ import java.time.Duration;
 
 
 public class WM_Central {
+    //Hay que saber distinguir de lo que tenemos en la otra clase WM_W ,la central sirve para saber que tiempo hacia la ultima ve
+    //mientras que la WM_W es para saber donde esta cada estacion es decir ene que ciudad para saber consultar en OpenWeather
+    //mientras que la central necesita saber que tiempo hacia la ultima vez para si ha cambiado algo en el tiempo parar o reactivar la estacion
+    //y para poder enseñarselo al front
+    private ConcurrentHashMap<String, String[]> clima=new ConcurrentHashMap<>();;
+    //Apuntar aquellas estacion que recibieron una alerta mientras regaban para que el riego termine con normalidad
+    private Set<String> aletaregaban= ConcurrentHashMap.newKeySet();
+    //Esta nos va a servir para saber si el profesor lo ha bloqueado a mano o si se ha bloqueado por el clima
+    private Set<String> bloquearclima= ConcurrentHashMap.newKeySet();
     //Se usan colecciones seguras para hilos porque las tocan el menú, los dos consumidores de Kafka y un hilo por cliente
     private List<Estacion> estaciones;
     private List<Operario> operarios;
@@ -66,18 +75,47 @@ public class WM_Central {
             this.estaciones = new CopyOnWriteArrayList<>(estaciones);
         }
     }
-    public void iniciar_API_Central(String puerto) {
-        try {
-            // Ejecuta: node server.js <puerto>
-            ProcessBuilder pb = new ProcessBuilder("node", "server.js", puerto);
-
-            // Muestra los mensajes de Node en la consola de Java
-            pb.inheritIO();
-
-            // Arranca el servidor en segundo plano
-            pb.start();
-        } catch (Exception e) {
-            e.printStackTrace();
+    public String[] getClima(String id){
+        return clima.get(id);
+    }
+    public synchronized void actualizarClima(String id,String estado,String motivo,String temp,String ciudad, String ip){
+        String[] antiguo= clima.get(id);
+        String estado_anterior;
+        if(antiguo == null){
+            estado_anterior="OK";
+        }
+        else{
+            estado_anterior=antiguo[0];
+        }
+        clima.put(id,new String[]{estado,motivo,temp,ciudad});
+        if(estado_anterior.equalsIgnoreCase(estado)){
+            return;
+        }
+        else{
+            Estacion est=buscarEstacionMemoria(id);
+            if(est==null){
+                return ;
+            }
+            else{
+                if(estado.equalsIgnoreCase("ALERTA") && est.getEstado().equalsIgnoreCase("WATERING")){
+                    aletaregaban.add(id);
+                    System.out.println("Alerta en " + id + ": pero como estaba regando no se va a parar hasta que finalice");
+                }
+                else if(estado.equalsIgnoreCase("ALERTA") && !est.getEstado().equalsIgnoreCase("OUT_OF_SERVICE")){
+                    bloquearEstacion(id);
+                    bloquearclima.add(id);
+                    System.out.println("Alerta clima en " + id + ": " + motivo);
+                    //Continuar el miercoles lo de la auditoria
+                }
+                else if(estado.equalsIgnoreCase("OK")){
+                    aletaregaban.remove(id);
+                    if(bloquearclima.remove(id)){
+                        activarEstacion(id);
+                        //Continuar el miercoles con lo de auditoria
+                    }
+                    System.out.println("Fin de alerta en" + id);
+                }
+            }
         }
     }
     public void menu(){
@@ -182,12 +220,11 @@ public class WM_Central {
     public KafkaProducer<String, String> getProducer() {
         return producer;
     }
-    //El puerto de la API_PORT se envia?¿ por parametros?
+
     public static void main(String[] args){
         String puerto;
         String ipKafka;
         String puertoKafka;
-        String puertoapicentral;
 
         try {
             // Validamos que se pasen los 3 parámetros mínimos exigidos no se si son 3 o 4 por ahora son 4
@@ -200,9 +237,11 @@ public class WM_Central {
             puerto = args[0];
             ipKafka = args[1];
             puertoKafka = args[2];
-            //Sigo sin saber si se le pasa la api
-            puertoapicentral=args[4];
-
+            //Sirve par alocal y para el railway eso se lo pregunte a la ia
+            String puertoApi = System.getenv("PORT");
+            if (puertoApi == null) {
+                puertoApi = args[3];
+            }
             DatabaseManager.initDatabase();
             WM_Central central = new WM_Central();
             List<Estacion> guardadasestaciones = DatabaseManager.leerTodasEstaciones();
@@ -229,8 +268,11 @@ public class WM_Central {
             central.incioconsumidorkafkaengine(ipKafka, puertoKafka, "engine_central");
 
             central.menu();
-            //Aqui empieza la practica 2
-            central.iniciar_API_Central(puertoapicentral);
+            try {
+                new ApiCentral(central, Integer.parseInt(puertoApi)).iniciar();
+            } catch (IOException e) {
+                System.err.println("No se pudo iniciar Api central: " + e.getMessage());
+            }
             try {
                 new WebPanel(central, WebPanel.puertoPorDefecto()).iniciar();
             } catch (IOException e) {
@@ -402,6 +444,14 @@ public class WM_Central {
                 }
                 actualizarEstacionEnSistema(est);
                 enviarAFO(idOperario, "WATERING_END/" + idEstacion + "/" + tiempo + "/" + volumen);
+                //Tengo que añadir lo nuevo de la practica aqui el motivo es porque le llega una alerta a una estacion
+                //pero claro no puede parar de regar la estacion entonces cuando ya pare de regar aqui es cuando la bloqueo por que hay una alerta claro
+                //sino hubiera una alerta no la pararia
+                if(aletaregaban.remove(idEstacion)){
+                    bloquearEstacion(idEstacion);
+                    bloquearclima.add(idEstacion);
+                    System.out.println("Se bloqueo la estacion " + idEstacion + " debido a una alerta");
+                }
             }
             else if (mensaje.equalsIgnoreCase("MANUAL_REQUEST") && trama.length >= 3) {
                 String error = iniciarRiegoManual(idEstacion, trama[2], "MANUAL");
