@@ -1,5 +1,8 @@
 package UA_SD.WM_Central;
 
+import UA_SD.MODELAJEDATOS.Estacion;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -72,6 +75,82 @@ public class ApiCentral {
     }
     private static void error(HttpExchange ex, int codigo, String nombrerror, String cuerpoerror) throws IOException {
         enviar(ex, codigo, "application/json","{\"error\":"+ js(nombrerror) + ",\"mensaje\":" +js(cuerpoerror));
+    }
+    private String jsonEstacion(Estacion est){
+        String id = est.getId();
+        String tclima;
+        String[] cen= central.getClima(id);
+        StringBuilder sb = new StringBuilder();
+
+        if(cen==null){
+            tclima="null";
+        }
+        else{
+            StringBuilder stb = new StringBuilder();
+            stb.append("{\"estado\":").append(js(cen[0])).append("{\"motivo\":").append(js(cen[1])).append(",\"temp\":").append(cen[2]).append(",\"ciudad\":").append(js(cen[3])).append("}");
+            tclima=sb.toString();
+        }
+        //Aun no tiene clave
+        StringBuilder stb2 = new StringBuilder();
+        stb2.append("{\"ws_id\":").append(js(id)).append(",\"ubicacion\":").append(js(est.getUbicacion())).append(",\"estado\":").append(js(est.getEstado())).append(",\"conectada\":")
+                .append(central.getMapeoestaciones().containsKey(id)).append(",\"tiene_clave\":").append(false).append(",\"clima\":").append(tclima).append("}");
+        return stb2.toString();
+    }
+    private void manejarWS(HttpExchange ex) throws IOException {
+        String metodo = ex.getRequestMethod();
+        String[] partes=ex.getRequestURI().getPath().split("/");
+        if(metodo.equalsIgnoreCase("OPTIONS")){
+            ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+            ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
+            ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
+            //Se pone menos -1 porque no tiene cuerpo
+            ex.sendResponseHeaders(204, -1);
+            return;
+        }
+        else if(metodo.equalsIgnoreCase("GET") && partes.length==2){
+            StringBuilder sb = new StringBuilder("[");
+            boolean primera = true;
+            for(int i=0;i<central.getaestaciones().size();i++){
+                if(!primera){
+                    sb.append(";");
+                }
+                primera=false;
+                sb.append(jsonEstacion(central.getaestaciones().get(i)));
+            }
+            sb.append("]");
+            enviar(ex, 200, "application/json", sb.toString());
+        }
+        else if(metodo.equalsIgnoreCase("GET") && partes.length==3){
+            Estacion est= central.buscarEstacionMemoria(partes[2]);
+            if(est==null){
+                error(ex,404,"WS_NO_ENCONTRADA","La " + partes[2]+ " no está registrada");
+            }
+            else{
+                enviar(ex, 200, "application/json", jsonEstacion(est));
+            }
+        }
+        else if(metodo.equalsIgnoreCase("PUT") &&partes.length==4 & partes[3].equalsIgnoreCase("clima")){
+            String cuerpo = new String(ex.getRequestBody().readAllBytes());
+            JsonObject obj = JsonParser.parseString(cuerpo).getAsJsonObject();
+            if(!obj.has("estado")){
+                error(ex,400,"FALTAN_CAMPOS", "Falta el campo estado");
+            }
+            else{
+                String estado = obj.get("estado").getAsString();
+                String motivo=null;
+                if(obj.has("motivo") && !obj.get("motivo").isJsonNull()){
+                    motivo=obj.get("motivo").getAsString();
+                }
+                String temp   = obj.get("temp").getAsString();
+                String ciudad = obj.get("ciudad").getAsString();
+            }
+            Estacion est= central.buscarEstacionMemoria(partes[2]);
+            if(est==null){
+                error(ex,404,"WS_NO_ENCONTRADA","La " + partes[2]+ " no está registrada");
+                return;
+            }
+            //COntinuar por aqui
+        }
     }
 
 }
