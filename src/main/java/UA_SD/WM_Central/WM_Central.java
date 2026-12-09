@@ -186,6 +186,7 @@ public class WM_Central {
                     System.out.println("Opción 2: Bloquear estación=>Fuera de Servicio");
                     System.out.println("Opción 3: Activar / Desbloquear estación");
                     System.out.println("Opción 4: Ver el estado de todas las estaciones");
+                    System.out.println("Opción 5: Restaurar claves de una estación");
                     System.out.println("========================================");
                     String opcion = scanner.nextLine();
 
@@ -271,6 +272,12 @@ public class WM_Central {
                     else if(opcion.equalsIgnoreCase("5")){
                         System.out.println("Dame el id de la estacion a activar:");
                         String idEstacion = scanner.nextLine().trim();
+                        if(restaurarClaves(idEstacion)){
+                            System.out.println("Clave de " + idEstacion + " revocada. La estación se ha quedado fuera de servicio.");
+                        }
+                        else{
+                            System.out.println("No se ha podido restaurar las claves");
+                        }
                     }
                 }
             }
