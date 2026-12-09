@@ -48,33 +48,36 @@ public class WM_M {
             this.puertoServidor = puerto;
         }
 
+        @Override 
         public void run() {
-            try {
-                ServerSocket servidor = new ServerSocket(puertoServidor);
-                System.out.println("Monitor a la escucha del Engine en el puerto local " + puertoServidor + "...");
+            try (ServerSocket servidor = new ServerSocket(puertoServidor);) {
+                logAsync("Monitor a la escucha del Engine en el puerto local " + puertoServidor + "...");
 
                 while (true) {
                     Socket socketEngine = servidor.accept(); // El Monitor espera indefinidamente hasta que se conecte el Engine
                     engineConectado = true;
-                    mostrarEstado();
+                    logAsync("Conexión establecida con el Engine.");
 
-                    System.out.println("Conexión establecida con el Engine");
-                    
+                    // Si ya tenemos clave simétrica de Central, se la pasamos al Engine al conectar:
+                    if (claveSimetricaWS != null && !claveSimetricaWS.isBlank()) {
+                        enviarClaveAEngine(socketEngine, claveSimetricaWS);
+                    }
+
+                    mostrarEstado();
                     comprobarSalud(socketEngine); // Iniciamos la comprobación periódica del estado de salud
                     
                     // Se cierra el socket (y se procesa la excepción, en caso de que la haya)
                     try {
                         socketEngine.close();
-                        engineConectado = false;
-                        mostrarEstado();
                     } catch (IOException e) { }
 
-                    System.out.println("Engine desconectado. Restableciendo conexión...");
+                    engineConectado = false;
+                    mostrarEstado();
+                    logAsync("Engine desconectado. Esperando nueva conexión...");
                 }
             
             } catch (Exception e) {
-                System.out.println("Fallo crítico en el Servidor del Monitor");
-                System.out.println("Error: " + e.getMessage());
+                System.out.println("Fallo crítico en el Servidor del Monitor: " + e.getMessage());
                 System.exit(1);
             }
         }
@@ -84,7 +87,7 @@ public class WM_M {
                 return; // No se repite una notificación del mismo estado
             }
 
-            averia = nuevaAveria;
+            averia = nuevaAveria; // TODO
 
             if (nuevaAveria) {
                 notificarCentral(tramaAveria());
@@ -293,6 +296,20 @@ public class WM_M {
         try {
             if (socketCentral != null) socketCentral.close();
         } catch (IOException e) {}
+    }
+
+
+
+    /**
+     * Procedimiento que marca los mensajes que aparezcan cuando está el menú en marcha como "Avisos"
+     * @param mensaje
+     */
+    private static synchronized void logAsync(String mensaje) {
+        if (menuActivo) {
+            System.out.println("\n[AVISO] " + mensaje);
+        } else {
+            System.out.println(mensaje);
+        }
     }
 
 
