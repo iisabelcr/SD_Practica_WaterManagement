@@ -2,12 +2,23 @@ package UA_SD.WM_WS;
 
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.Scanner;
+
 public class WM_M {
     // Atributos de la WS (compartidos por todos los hilos):
     private static String idWS;
     private static String ubicacion;
     private static String ipCentral;
     private static int puertoCentral;
+    private static String registryUrl; // URL de registro (HTTPS)
+
+    // Estados de avería, seguridad y conexión:
+    private static volatile String credencialWS = null;
+    private static volatile String claveSimetricaWS = null; // Clave única entregada por WM_Central para el Engine
+    private static volatile boolean registrada = false;
+    private static volatile boolean autenticada = false;
     private static volatile boolean averia = true; // Se inicializa a true hasta que se conecte el engine
 
     // Variables para la conexión con Central:
@@ -17,17 +28,21 @@ public class WM_M {
     private static volatile boolean centralConectada = false;
     private static volatile boolean engineConectado = false;
 
-    //Tramas para la comuncicación a través de los sockets:
-    private static String tramaRegistro() { return "REGISTER/" + idWS + "/" + ubicacion; }
-    private static String tramaAveria() { return "LEAK/" + idWS; }
-    private static String tramaRecuperacion() { return "LEAK_RESOLVED/" + idWS; }
-    private static String tramaEstado() { return "STATUS/" + idWS + "/" + (centralConectada ? "CENTRAL_OK" : "CENTRAL_KO"); }
+    // Control de consola para que no aparezcan mensajes mientras está activo el menú
+    private static volatile boolean menuActivo = false;
+
+    //Tramas para la comuncicación del monitor con Central, una vez se haya autenticado:
+    private static String tramaAutenticacion() { return "AUTH|" + idWS + "|" + (credencialWS != null ? credencialWS : ""); }
+    private static String tramaAveria() { return "LEAK|" + idWS; }
+    private static String tramaRecuperacion() { return "LEAK_RESOLVED|" + idWS; }
+    private static String tramaEstado() { return "STATUS|" + idWS + "|" + (centralConectada && autenticada ? "CENTRAL_OK" : "CENTRAL_KO"); }
+
     /**
      * Clase interna que permite la comunicación entre el Monitor y el Engine de la WS de forma asíncrona
      * HiloServidorEngine
      */
     static class HiloServidorEngine extends Thread {
-        private int puertoServidor;
+        private final int puertoServidor;
 
         public HiloServidorEngine(int puerto) {
             this.puertoServidor = puerto;
