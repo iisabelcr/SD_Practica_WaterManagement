@@ -273,14 +273,13 @@ public class WM_M {
      * @return booleano que determina si se ha enviado la trama con éxito o no
      */
     private static synchronized boolean enviarCentral(String trama) {
-        if (!centralConectada || salidaCentral == null) {
+        if (!centralConectada || !autenticada || salidaCentral == null) {
             return false;
         }
 
         salidaCentral.println(trama);
         if (salidaCentral.checkError()) { // En caso de error, se desconecta la conexión con Central
             desconectarCentral();
-
             return false;
         }
 
@@ -295,11 +294,25 @@ public class WM_M {
     private static void escucharCentral() {
         try {
             String linea;
-            while ((linea = entradaCentral.readLine()) != null) {
-                if (!linea.trim().startsWith("OK")) {
-                    System.out.println("[Central] " + linea.trim());
+            while (entradaCentral != null && (linea = entradaCentral.readLine()) != null) {
+                linea = linea.trim();
+                if (linea.isEmpty()) continue;
+
+                // Si Central revoca la clave, invalidamos sesión y obligamos a que se reautentique la estación desde el menú
+                if (linea.equalsIgnoreCase("KEY_REVOKED") || linea.startsWith("REVOKE")) {
+                    claveSimetricaWS = null;
+                    autenticada = false;
+                    logAsync("¡ALERTA! Central ha revocado la clave de " + idWS + ". Usa 'Reautenticar en Central' en el menú.");
+                    mostrarEstado();
+                    break;
+                }
+
+                // Si manda cualquier otra cosa que no empiece por OK, se mostrará por pantalla:
+                if (!linea.startsWith("OK")) {
+                    logAsync("[Central] " + linea);
                 }
             }
+
         } catch (IOException e) {} // Si lanza una excepción, deja de escuchar
     }
 
@@ -310,10 +323,116 @@ public class WM_M {
      */
     private static synchronized void desconectarCentral() {
         centralConectada = false;
+        autenticada = false;
         salidaCentral = null;
         try {
             if (socketCentral != null) socketCentral.close();
         } catch (IOException e) {}
+    }
+
+
+
+    /**
+     * Registra la WS solicitando el alta en Registry.
+     */
+    private static void registrarEnRegistry() {
+        logAsync("Solicitando alta de " + idWS + " (" + ubicacion + ") en " + registryUrl + " ...");
+        // FALTA: Hacer POST a {registryUrl}/ws con {"ws_id": idWS, "ubicacion": ubicacion} sobre HTTPS/TLS.
+        // Simulación temporal hasta conectar el cliente REST real:
+        // Si la respuesta es 201, guardar credencial y registrada = true.
+        logAsync("[FALTA]");
+    }
+
+
+
+    /**
+     * Da de baja a la WS en el Registry.
+     */
+    private static void darDeBajaEnRegistry() {
+        // Por si la WS no tiene credencial en primer lugar:
+        if (credencialWS == null || credencialWS.isBlank()) {
+            logAsync("No hay credencial almacenada para dar de baja " + idWS + ".");
+            return;
+        }
+
+        logAsync("Solicitando baja de " + idWS + " en " + registryUrl + " ...");
+        // FALTA: Hacer DELETE a {registryUrl}/ws/{idWS} con cabecera X-WS-Credencial.
+        // Si responde 200, borrar credencial local y poner registrada = false y autenticada = false.
+        logAsync("[FALTA]");
+    }
+
+
+
+    /**
+     * Solicita la autenticación en Central. Sirve, también, para reautenticar en caso de fallo.
+     */
+    private static void autenticacionCentral() {
+        // No se puede autenticar una WS sin credencial:
+        if (credencialWS == null || credencialWS.isBlank()) {
+            logAsync("No puedes autenticarte sin credencial. Registra primero la WS en Registry.");
+            return;
+        }
+
+        logAsync("Solicitando autenticación en Central...");
+        desconectarCentral();
+        conectarYAutenticarCentral();
+    }
+
+
+
+    /**
+     * Guarda la credencial enviada por Registry para la WS.
+     * @param credencial
+     */
+    private static void guardarCredencialLocal(String credencial) {
+        credencialWS = credencial;
+        registrada = (credencial != null && !credencial.isBlank());
+        
+        try {
+            Path ruta = Paths.get("credencial_" + idWS + ".txt"); // Guardamos la ruta del fichero donde se almacena
+            
+            if (registrada) {
+                Files.writeString(ruta, credencialWS, StandardCharsets.UTF_8);
+            
+            } else {
+                Files.deleteIfExists(ruta); // Si registrada es false, se elimina el archivo de la credencial
+            }
+
+        } catch (IOException e) {
+            logAsync("Error al guardar/borrar credencial local: " + e.getMessage());
+        }
+    }
+
+
+
+    /**
+     * Carga la credencial almacenada en el fichero txt.
+     */
+    private static void cargarCredencialLocal() {
+        try {
+            Path ruta = Paths.get("credencial_" + idWS + ".txt");
+
+            if (Files.exists(ruta)) {
+                String credencialLeida = Files.readString(ruta, StandardCharsets.UTF_8).trim();
+                if (!credencialLeida.isEmpty()) {
+                    credencialWS = credencialLeida;
+                    registrada = true;
+                }
+            }
+
+        } catch (IOException e) {
+            logAsync("No se pudo leer la credencial local previa: " + e.getMessage());
+        }
+    }
+
+
+    /**
+     * Envía la credencial obtenida al Engine
+     */
+    private static void enviarClaveAEngine(Socket socketEngine, String clave) {
+        // FALTA: Acordar el formato de mensaje Monitor -> Engine para entregar la clave simétrica
+        // (por ejemplo: "KEY|" + clave) y cifrar/descifrar mensajes Engine <-> Central con AES-GCM.
+        escribirSocket(socketEngine, "KEY|" + clave);
     }
 
 
