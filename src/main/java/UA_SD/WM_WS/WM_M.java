@@ -501,6 +501,8 @@ public class WM_M {
         }
     }
 
+
+
     /**
      * Procedimiento que marca los mensajes que aparezcan cuando está el menú en marcha como "Avisos"
      * @param mensaje
@@ -520,9 +522,15 @@ public class WM_M {
      */
     private static synchronized void mostrarEstado() {
         String estado = averia ? "\u001B[31mAVERIADA\u001B[0m" : "\u001B[32mDISPONIBLE\u001B[0m"; // Pinta de colores dependiendo de si está averiada o no
+        String keyPreview = (claveSimetricaWS == null || claveSimetricaWS.isBlank())
+                ? "NO ASIGNADA"
+                : ("ACTIVA (" + claveSimetricaWS.substring(0, Math.min(6, claveSimetricaWS.length())) + "...)");
+
         System.out.println("-----------------------------------------");
         System.out.println(" WS " + idWS + " (" + ubicacion + ")");
-        System.out.println(" Central: " + (centralConectada ? "CONECTADA" : "SIN CONEXIÓN (imposible conectar con WM_Central)"));
+        System.out.println(" Registry : " + registryUrl + " | Registrada: " + (registrada ? "SÍ" : "NO"));
+        System.out.println(" Central: " + (centralConectada ? "CONECTADA" : "SIN CONEXIÓN") + " | Autenticada: " + (autenticada ? "SÍ" : "NO"));
+        System.out.println(" Clave Sim: " + keyPreview);
         System.out.println(" Engine : " + (engineConectado ? "CONECTADO" : "NO CONECTADO"));
         System.out.println(" Estado : " + estado);
         System.out.println("-----------------------------------------");
@@ -545,11 +553,10 @@ public class WM_M {
      */
     private static void iniciarMonitor() {
         try {
-            System.out.println("Iniciando el monitor...");
+            logAsync("Iniciando el monitor...");
             Thread.sleep(2000);
         } catch (InterruptedException e) {
-            System.out.println("Fallo al iniciar la aplicación");
-            System.err.println("Error: " + e.getMessage());
+            logAsync("Fallo al iniciar la aplicación: " + e.getMessage());
         }
     }
 
@@ -570,8 +577,7 @@ public class WM_M {
             return "TIMEOUT";
 
 		} catch (Exception e) {
-			System.out.println("Ha fallado la conexión con el Engine");
-            System.out.println("Error: " + e.getMessage());
+			logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
             return null;
 		}
 	}
@@ -590,8 +596,7 @@ public class WM_M {
 			flujo.writeUTF(datos);
 
 		} catch (Exception e) {
-			System.out.println("Ha fallado la conexión con el Engine");
-            System.out.println("Error: " + e.getMessage());
+			logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
 		}
 	}
     
@@ -600,8 +605,7 @@ public class WM_M {
     public static void main(String[] args) {
         // Si los argumentos son incorrectos:
         if (args.length < 5) {
-            System.out.println("Debe indicar el puerto del servidor que ofrece al engine, la IP y puerto de la central y el ID y ubicación de la WS");
-			System.out.println("$./WM_WS_M puerto_servidor ip_central puerto_central id_ws ubicacion");
+            System.out.println("Uso: $./WM_WS_M puerto_servidor ip_central puerto_central id_ws ubicacion [registry_url]");
 			System.exit(1);
         }
 
@@ -611,18 +615,25 @@ public class WM_M {
         puertoCentral = Integer.parseInt(args[2]);
         idWS = args[3];
         ubicacion = args[4];
+        registryUrl = (args.length >= 6) ? args[5] : System.getenv().getOrDefault("REGISTRY_URL", "https://localhost:8443"); // Si se especifica la URL de registro, se almacena
 
         clear();
         iniciarMonitor();
         clear();
 
+        cargarCredencialLocal();
+
         // Conexión con Central:
         HiloCentral hiloCentral = new HiloCentral();
+        hiloCentral.setDaemon(true);
         hiloCentral.start();
 
         // Conexión con el Engine:
         HiloServidorEngine hiloEngine = new HiloServidorEngine(puertoServidor);
+        hiloEngine.setDaemon(true);
         hiloEngine.start();
+
+        ejecutarBucleMenu(); // Menú
     }
 }
 
