@@ -426,6 +426,7 @@ public class WM_M {
     }
 
 
+
     /**
      * Envía la credencial obtenida al Engine
      */
@@ -436,6 +437,69 @@ public class WM_M {
     }
 
 
+
+    /**
+     * Muestra el menú.
+     */
+    private static void mostrarMenu() {
+        System.out.println("+---------------------------------------+");
+        System.out.println("|       WATERING STATION: MONITOR       |");
+        System.out.println("+---------------------------------------+\n");
+
+        System.out.println("ID: " + idWS);
+        System.out.println("----------------------------------------\n");
+        System.out.println("1. Registrar WS en Registry");
+        System.out.println("2. Dar de baja WS en Registry");
+        System.out.println("3. Autenticar / Reautenticar en Central");
+        System.out.println("4. Ver estado completo de la WS y claves");
+        System.out.println("5. Salir");
+        System.out.print("Elige una opción: ");
+    }
+
+
+
+    /**
+     * LLeva a cabo el manejo de las opciones del menú.
+     */
+    private static void ejecutarBucleMenu() {
+        Scanner scanner = new Scanner(System.in);
+        while (true) {
+            menuActivo = true;
+            mostrarMenu();
+            String opcion = scanner.nextLine().trim();
+            menuActivo = false;
+
+            switch (opcion) {
+                case "1":
+                    registrarEnRegistry();
+                    break;
+                case "2":
+                    darDeBajaEnRegistry();
+                    break;
+                case "3":
+                    autenticacionCentral();
+                    break;
+                case "4":
+                    mostrarEstado();
+                    break;
+                case "5":
+                    logAsync("Cerrando Monitor...");
+                    desconectarCentral();
+                    System.exit(0);
+                    break;
+                default:
+                    System.out.println("Opción inválida.");
+                    break;
+            }
+
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+    }
 
     /**
      * Procedimiento que marca los mensajes que aparezcan cuando está el menú en marcha como "Avisos"
