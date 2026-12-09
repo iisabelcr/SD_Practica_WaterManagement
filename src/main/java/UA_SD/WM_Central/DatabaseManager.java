@@ -1,5 +1,6 @@
 package UA_SD.WM_Central;
 import UA_SD.MODELAJEDATOS.Estacion;
+import UA_SD.MODELAJEDATOS.Clave;
 import UA_SD.MODELAJEDATOS.Operario;
 
 import java.sql.Connection;
@@ -44,11 +45,20 @@ public class DatabaseManager {
                 nombre TEXT NOT NULL
             );
             """;
-
+        String sqlClaves = """
+                CREATE TABLE IF NOT EXISTS claves(
+                ws_id TEXT PRIMARY KEY,
+                clave TEXT NOT NULL,
+            AES en base64
+                fecha TEXT NOT NULL
+            se generó, en ISO
+                );
+        """;
         try (Connection conn = connect();
              Statement stmt = conn.createStatement()) {
             stmt.execute(sqlEstaciones);
             stmt.execute(sqlOperarios);
+            stmt.execute(sqlClaves);
             System.out.println("[BD] Base de datos SQLite inicializada correctamente.");
         } catch (SQLException e) {
             System.err.println("[BD Error] Error inicializando BD: " + e.getMessage());
@@ -155,6 +165,17 @@ public class DatabaseManager {
             System.err.println("[BD Error] Error al borrar: " + e.getMessage());
         }
     }
+    public static synchronized void borrarClave(Clave cla){
+        String sql="DELETE FROM claves where id=?";
+        try(
+                Connection conn = connect();
+                PreparedStatement pstmt = conn.prepareStatement(sql)){
+            pstmt.setString(1, cla.getws_id());
+            pstmt.executeUpdate();
+        }catch (SQLException e){
+            System.err.println("[BD Error] Error al borrar: " + e.getMessage());
+        }
+    }
     public static synchronized void actualizarOperario(Operario myoperario){
         String sql ="UPDATE operarios set nombre = ? where id = ?";
         try(Connection conn = connect();
@@ -201,6 +222,21 @@ public class DatabaseManager {
         }
         return null;
     }
+    public static synchronized void guardarClave(Clave cla){
+        //Esto es para insertar dentro de los atributos de una estacion sus valores
+        String sql="INSERT OR REPLACE INTO claves (ws_id,clave,fecha) VALUES (?,?,?)";
+        //Intentamos ver si funciona la conexion
+        try (Connection conn = connect();
+             PreparedStatement pstmt = conn.prepareStatement(sql)){
+            pstmt.setString(1,cla.getws_id());
+            pstmt.setString(2,cla.getClave());
+            pstmt.setString(3,cla.getFecha());
+            //Esto es para ejecutar el update
+            pstmt.executeUpdate();
+        }catch (SQLException e) {
+            System.err.println("[BD Error] Error al insertar en la base de datos BD: " + e.getMessage());
+        }
+    }
     public static synchronized Estacion obtenerEstacion(String id){
         String sql="SELECT id,ubicacion,estado,caudalact,volumenacum,operarioId FROM estaciones where id = ?";
         try (Connection conn = connect();
@@ -215,6 +251,23 @@ public class DatabaseManager {
                             rs.getDouble("caudalact"),
                             rs.getDouble("volumenacum"),
                             rs.getString("operarioId")
+                    );
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("[BD Error] Error al obtener la estación: " + e.getMessage());
+        }
+        return null;
+    }
+    public static synchronized Clave obtenerClave(String wsid){
+        String sql="SELECT clave FROM claves where wsid = ?";
+        try (Connection conn = connect();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1,wsid);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                if (rs.next()) {
+                    return new Clave(
+                            rs.getString("clave")
                     );
                 }
             }

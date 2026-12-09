@@ -1,15 +1,23 @@
 package UA_SD.WM_Central;
 
+import UA_SD.MODELAJEDATOS.Clave;
 import UA_SD.MODELAJEDATOS.Estacion;
 import UA_SD.MODELAJEDATOS.Operario;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.net.Socket;
 import java.net.ServerSocket;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -20,15 +28,23 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
+import javax.crypto.KeyGenerator;
 import java.time.Duration;
 
 
 public class WM_Central {
+    // Para saber si una estación está fuera de servicio porque se le revocó la clave
+    private static Set<String> revocadas=ConcurrentHashMap.newKeySet();
+    //Esto se lo pregunte a la IA
+    private static final String REGISTRY_URL = System.getenv("REGISTRY_URL");
+    private static HttpClient clienteHttp = HttpClient.newHttpClient();
+    //Esto es para guardar las claves
+    private ConcurrentHashMap<String, String> claves= new ConcurrentHashMap<>();
     //Hay que saber distinguir de lo que tenemos en la otra clase WM_W ,la central sirve para saber que tiempo hacia la ultima ve
     //mientras que la WM_W es para saber donde esta cada estacion es decir ene que ciudad para saber consultar en OpenWeather
     //mientras que la central necesita saber que tiempo hacia la ultima vez para si ha cambiado algo en el tiempo parar o reactivar la estacion
     //y para poder enseñarselo al front
-    private ConcurrentHashMap<String, String[]> clima=new ConcurrentHashMap<>();;
+    private ConcurrentHashMap<String, String[]> clima=new ConcurrentHashMap<>();
     //Apuntar aquellas estacion que recibieron una alerta mientras regaban para que el riego termine con normalidad
     private Set<String> aletaregaban= ConcurrentHashMap.newKeySet();
     //Esta nos va a servir para saber si el profesor lo ha bloqueado a mano o si se ha bloqueado por el clima
@@ -74,6 +90,46 @@ public class WM_Central {
         if (estaciones != null) {
             this.estaciones = new CopyOnWriteArrayList<>(estaciones);
         }
+    }
+    public void guardarclave(String id, String clave){
+        claves.put(id,clave);
+        Clave e=new Clave(id, clave);
+        DatabaseManager.guardarClave(e);
+    }
+    public void borrarclave(String id){
+        claves.remove(id);
+        Clave e=new Clave(id);
+        DatabaseManager.borrarClave(e);
+    }
+    public void quitarevocada(String id){
+        if(revocadas.remove(id)){
+            activarEstacion(id);
+        }
+    }
+    public synchronized boolean restaurarClaves(String id){
+        Estacion est=buscarEstacionMemoria(id);
+        boolean restarurado=false;
+        if(est==null){
+            System.out.println("No existe");
+        }
+        else if(!claves.containsKey(id)){
+            System.out.println("Esa estación no tiene clave");
+        }
+        else{
+            revocadas.add(id);
+            bloquearEstacion(id);
+            borrarclave(id);
+            //Esto sirve para avisar al Monitor,que a traves de mapeoestacciones se guardaba todas aquellas estaciones que estaban conectadas es decir el
+            // clienthandler que es el objeto que maneja su conexion por socket con el monitor de esa estación, y se les avisaba de que su llave ya no vale,
+            // así se entera al momento y puede autenticarse otra vez.
+            ClientHandler han=mapeoestaciones.get(id);
+            if(han!=null){
+                han.escribirSocket("KEY_REVOKED/" + id);
+            }
+            restarurado=true;
+            //Lo de la auditoria
+        }
+        return restarurado;
     }
     public String[] getClima(String id){
         return clima.get(id);
@@ -212,6 +268,10 @@ public class WM_Central {
                         }
                         System.out.println("---------------------------------------------------------------------------------------------------\n");
                     }
+                    else if(opcion.equalsIgnoreCase("5")){
+                        System.out.println("Dame el id de la estacion a activar:");
+                        String idEstacion = scanner.nextLine().trim();
+                    }
                 }
             }
         });
@@ -220,7 +280,53 @@ public class WM_Central {
     public KafkaProducer<String, String> getProducer() {
         return producer;
     }
+    public void cargarClaves(String e,Clave c){
+        claves.put(e, c.getClave());
+    }
+    public boolean tieneClave(String id){
+        boolean verdad=false;
+        if(claves.containsKey(id)){
+            verdad=true;
+        }
+        return verdad;
+    }
+    public String claveDe(String id){
+        String cla = "";
+        if(claves.containsKey(id)){
+            cla=claves.get(id);
+        }
+        return cla;
+    }
+    public boolean validarEnRegistry(String wsId,String credencial){
+        try{
+            String url= REGISTRY_URL + "/ws/" + wsId + "/validar";
+            JsonObject cuerpo = new JsonObject();
+            cuerpo.addProperty("credencial",credencial);
+            HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(String.valueOf(cuerpo))).build();
+            HttpResponse<String> response = clienteHttp.send(request, HttpResponse.BodyHandlers.ofString());
+            if(response.statusCode()!=200){
+                return false;
+            }
+            //Esto se pone porque con el 200 no basta sabes se necesita leer si "valida" es true o false
+            JsonObject resp = JsonParser.parseString(response.body()).getAsJsonObject();
+            return resp.get("valida").getAsBoolean();
 
+        }catch(Exception e){
+            System.out.println("Registry no disponible");
+            return false;
+        }
+    }
+    //Este metodo se lo pedi a la ia porque no sabia cuales eran los metodos para generar claves
+    public String generarclave(){
+        try{KeyGenerator generar= KeyGenerator.getInstance("AES");
+        generar.init(256);
+        byte[] bytes= generar.generateKey().getEncoded();
+        return Base64.getEncoder().encodeToString(bytes);
+        } catch (NoSuchAlgorithmException e) {
+            throw new RuntimeException(e);
+        }
+
+    }
     public static void main(String[] args){
         String puerto;
         String ipKafka;
@@ -246,6 +352,13 @@ public class WM_Central {
             WM_Central central = new WM_Central();
             List<Estacion> guardadasestaciones = DatabaseManager.leerTodasEstaciones();
 
+            for(int i = 0; i < guardadasestaciones.size(); i++){
+                String e = guardadasestaciones.get(i).getId();
+                Clave c= DatabaseManager.obtenerClave(e);
+                if(c !=null){
+                    central.cargarClaves(e,c);
+                }
+            }
             //Al arrancar ninguna estación está conectada. Se conserva OUT_OF_SERVICE (bloqueo manual)
             //y el cambio se guarda también en la BD para que memoria y BD queden iguales
             for(int i = 0; i < guardadasestaciones.size(); i++){

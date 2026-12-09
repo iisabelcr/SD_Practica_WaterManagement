@@ -45,9 +45,9 @@ public class ClientHandler implements Runnable{
         salida.println(mensaje);
     }
     public String processtrama(String trama){
-        String respuesta;
+        String respuesta="";
         if(trama!=null){
-            String[] parts =trama.split("/");
+            String[] parts =trama.split("/",4);
             if (parts.length>=1){
                 if(parts[0].equalsIgnoreCase("REGISTER") && parts.length>=3){
                     String id = parts[1];
@@ -103,6 +103,34 @@ public class ClientHandler implements Runnable{
                 }
                 else{
                     respuesta = "STATUS/ERROR/Operacion no valida";
+                }
+            }
+            else if(parts[0].equalsIgnoreCase("AUTH") && parts.length==4){
+                String id=parts[1];
+                String ubicacion=parts[2];
+                String credencial=parts[3];
+                String ip=socketCliente.getInetAddress().getHostAddress();
+                if(!central.validarEnRegistry(id,credencial)){
+                    //Auditoria
+                    respuesta="AUTH_DENIED/Credencial no valida o WS no registrada";
+                }
+                else{
+                    String clave= central.generarclave();
+                    central.guardarclave(id,clave);
+                    Estacion estacionMemoria = this.central.buscarEstacionMemoria(id);
+                    if (estacionMemoria == null) {
+                        Estacion nueva = new Estacion(id, ubicacion);
+                        this.central.actualizarEstacionEnSistema(nueva);
+                    } else {
+                        if (estacionMemoria.getEstado().equalsIgnoreCase("DISCONNECTED")) {
+                            estacionMemoria.setEstado("AVAILABLE");
+                        }
+                        central.quitarevocada(id);
+                        this.central.actualizarEstacionEnSistema(estacionMemoria);
+                        this.idEstacion = id;
+                        this.central.agregarmap(id, this);
+                        respuesta = "AUTH_OK/" + clave;
+                    }
                 }
             }
             else {
