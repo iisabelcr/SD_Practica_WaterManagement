@@ -83,14 +83,14 @@ public class RegistroEstacion {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] digest = md.digest(valor.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
-            
+
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 no disponible", e);
         }
     }
 
     // Algunos getters, setters y funciones simples necesarias:
-    public String getidWS() { return idWS; }
+    public String getIdWS() { return idWS; }
     public String getUbicacion() { return ubicacion; }
     public void setUbicacion(String ubicacion) { this.ubicacion = ubicacion; }
     public String getFechaAlta() { return fechaAlta; }
