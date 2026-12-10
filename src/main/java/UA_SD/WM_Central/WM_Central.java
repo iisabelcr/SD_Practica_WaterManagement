@@ -156,18 +156,19 @@ public class WM_Central {
                 if(estado.equalsIgnoreCase("ALERTA") && est.getEstado().equalsIgnoreCase("WATERING")){
                     aletaregaban.add(id);
                     System.out.println("Alerta en " + id + ": pero como estaba regando no se va a parar hasta que finalice");
+                    Auditoria.log("WM_W", ip, "ALERTA_CLIMA", id + " " + motivo +" " + "cuando se termine el riego esta estacion se parara");
                 }
                 else if(estado.equalsIgnoreCase("ALERTA") && !est.getEstado().equalsIgnoreCase("OUT_OF_SERVICE")){
                     bloquearEstacion(id);
                     bloquearclima.add(id);
                     System.out.println("Alerta clima en " + id + ": " + motivo);
-                    //Continuar el miercoles lo de la auditoria
+                    Auditoria.log("WM_W", ip, "ALERTA_CLIMA", id + " " + motivo);
                 }
                 else if(estado.equalsIgnoreCase("OK")){
                     aletaregaban.remove(id);
                     if(bloquearclima.remove(id)){
                         activarEstacion(id);
-                        //Continuar el miercoles con lo de auditoria
+                        Auditoria.log("WM_W", ip, "FIN_ALERTA_CLIMA", id);
                     }
                     System.out.println("Fin de alerta en" + id);
                 }
@@ -455,6 +456,19 @@ public class WM_Central {
             enviarmensajekafka(mensaje, "central_fo", operario);
         }
     }
+    public void enviaraengine(String idest,String mensaje){
+        String clave= claveDe(idest);
+        if(clave==null){
+            System.out.println("No se envia a ese id porque no tiene clave");
+        }
+        else{
+            try{
+                enviarmensajekafka(Cifrado.encrypt(mensaje, clave), "central_engine", idest);
+            }catch(Exception e){
+                System.out.println("No se pudo mandar este mensaje mediante kafka");
+            }
+        }
+    }
     /*
     Por un lado, tenemos la siguiente función, que se encarga de configurar e iniciar
     el consumidor de Kafka para escuchar y recibir los mensajes del Engine. Por otro lado,
@@ -487,9 +501,27 @@ public class WM_Central {
                         try {
                             ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(100));
                             for (ConsumerRecord<String, String> record : records) {
-                                String textoCompleto = record.value();
-                                String[] trama = textoCompleto.split("/");
-                                if (trama.length >= 2) {
+                                String idWS= record.key();
+                                if(idWS==null){
+                                    System.out.println("Mensaje sin idWS");
+                                    continue;
+                                }
+                                String clave= claveDe(idWS);
+                                if(clave==null){
+                                    Auditoria.log(idWS,"kafka","DECRYPT_FAIL","La estacion no tiene clave porque esta revocada o esta sin autentificar");
+                                    enviarmensajekafka("KEY_INVALID/" + idWS, "central_engine", idWS);
+                                    continue;
+                                }
+                                String textodescifrado;
+                                try{
+                                         textodescifrado=Cifrado.decrypt(record.value(),clave);
+                                    }catch(Exception e){
+                                        Auditoria.log(idWS,"kafka","DECRYPT_FAIL","Mensaje no se pudo descifrar");
+                                        enviarmensajekafka("KEY_INVALID/" + idWS, "central_engine", idWS);
+                                        continue;
+                                    }
+                                String[] trama = textodescifrado.split("/");
+                                if (trama.length >= 2 && trama[1].equalsIgnoreCase(idWS)) {
                                     procesarMensajeEngine(trama);
                                 } else {
                                     System.out.println("Fallo de numero de slipts en la trama");
@@ -576,7 +608,7 @@ public class WM_Central {
             else if (mensaje.equalsIgnoreCase("MANUAL_REQUEST") && trama.length >= 3) {
                 String error = iniciarRiegoManual(idEstacion, trama[2], "MANUAL");
                 if (error!=null) {
-                    enviarmensajekafka("MANUAL_DENIED/" + idEstacion + "/" + error, "central_engine");
+                    enviaraengine("MANUAL_DENIED/" + idEstacion + "/" + error, "central_engine");
                 }
             }
             else {
@@ -795,9 +827,10 @@ public class WM_Central {
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
                 actualizarEstacionEnSistema(est);
+                Auditoria.log("CENTRAL", "local", "CAMBIO_ESTADO", idEstacion + ":OUT_OF_SERVICE");
                 aux=true;
                 String mensajeKafkaEngine = "BLOQUEAR/" + idEstacion;
-                enviarmensajekafka(mensajeKafkaEngine, "central_engine");
+                enviaraengine(mensajeKafkaEngine, "central_engine");
                 if(regaba){
                     //Si habia algun operario regando(es decir si el estado de la esatcion era WATERING)
                     //se le manda atraves de kafka lo de fin de riego
@@ -832,8 +865,7 @@ public class WM_Central {
                 est.setOperarioId(null);
                 actualizarEstacionEnSistema(est);
                 aux=true;
-                String mensajeKafkaEngine = "ACTIVAR/" + idEstacion;
-                enviarmensajekafka(mensajeKafkaEngine, "central_engine");
+                enviaraengine("ACTIVAR/" + idEstacion, "central_engine");
             }
         }
         return aux;

@@ -92,6 +92,9 @@ public class ClientHandler implements Runnable{
                         this.central.notificarFuga(idEstacion, true);
                         respuesta = "OK/LEAK_REGISTERED";
                     }
+                    String ip = socketCliente.getInetAddress().getHostAddress();
+                    Auditoria.log(idEstacion, ip, "FUGA", "Avería notificada por el Monitor");
+
                 } else if (parts[0].equalsIgnoreCase("LEAK_RESOLVED")) {
                     if (idEstacion == null) {
                         respuesta = "STATUS/ERROR/Estacion no registrada";
@@ -129,6 +132,7 @@ public class ClientHandler implements Runnable{
                         this.central.actualizarEstacionEnSistema(estacionMemoria);
                         this.idEstacion = id;
                         this.central.agregarmap(id, this);
+                        Auditoria.log(id, ip, "AUTH_OK", "Clave entregada");
                         respuesta = "AUTH_OK/" + clave;
                     }
                 }
@@ -182,7 +186,7 @@ public class ClientHandler implements Runnable{
     //(Se publica en Kafka; el socket solo se comprueba para saber si la estación sigue conectada)
     public void enviarTrama(String s,String topic) {
         if(salida !=null && this.socketCliente != null && !this.socketCliente.isClosed()){
-            central.enviarmensajekafka(s,topic);
+            central.enviaraengine(s,topic);
         }
         else{
             System.err.println("No se pudo enviar la trama, socket no disponible");
