@@ -52,26 +52,29 @@ public class ClientHandler implements Runnable{
                 if(parts[0].equalsIgnoreCase("REGISTER") && parts.length>=3){
                     String id = parts[1];
                     String ubicacion = parts[2];
-
-                    Estacion estacionMemoria = this.central.buscarEstacionMemoria(id);
-                    if (estacionMemoria == null) {
-                        Estacion nueva = new Estacion(id, ubicacion);
-                        this.central.actualizarEstacionEnSistema(nueva);
-                        respuesta = "OK/STATION_REGISTERED";
-                    } else {
-                        //Ya estaba en memoria (cargada de la BD o es una reconexión del Monitor).
-                        //parts[2] es la ubicación, no un estado, así que ya no se usa en setEstado.
-                        //Solo pasa a AVAILABLE si estaba DISCONNECTED: no se pisa OUT_OF_SERVICE ni LEAK
-                        if (estacionMemoria.getEstado().equalsIgnoreCase("DISCONNECTED")) {
-                            estacionMemoria.setEstado("AVAILABLE");
-                        }
-                        this.central.actualizarEstacionEnSistema(estacionMemoria);
-                        respuesta = "OK/STATUS_UPDATED";
+                    if(!central.tieneClave(id)){
+                        respuesta="AUTH_DENIED/Autenticate primero por /auth";
                     }
-
-                    //Esto se hace siempre (nueva o ya conocida): si no, el handler no queda en el mapa
-                    this.idEstacion = id;
-                    this.central.agregarmap(id, this);
+                    else{
+                        Estacion estacionMemoria = this.central.buscarEstacionMemoria(id);
+                        if (estacionMemoria == null) {
+                            Estacion nueva = new Estacion(id, ubicacion);
+                            this.central.actualizarEstacionEnSistema(nueva);
+                            respuesta = "OK/STATION_REGISTERED";
+                        } else {
+                            //Ya estaba en memoria (cargada de la BD o es una reconexión del Monitor).
+                            //parts[2] es la ubicación, no un estado, así que ya no se usa en setEstado.
+                            //Solo pasa a AVAILABLE si estaba DISCONNECTED: no se pisa OUT_OF_SERVICE ni LEAK
+                            if (estacionMemoria.getEstado().equalsIgnoreCase("DISCONNECTED")) {
+                                estacionMemoria.setEstado("AVAILABLE");
+                            }
+                            this.central.actualizarEstacionEnSistema(estacionMemoria);
+                            respuesta = "OK/STATUS_UPDATED";
+                        }
+                        //Esto se hace siempre (nueva o ya conocida): si no, el handler no queda en el mapa
+                        this.idEstacion = id;
+                        this.central.agregarmap(id, this);
+                    }
                 }
                 else if (parts[0].equalsIgnoreCase("UPDATE_STATUS") && parts.length >= 3) {
                     Estacion est = this.central.buscarEstacionMemoria(parts[1]);

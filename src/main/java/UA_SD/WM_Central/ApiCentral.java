@@ -9,7 +9,10 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -97,6 +100,10 @@ public class ApiCentral {
         return stb2.toString();
     }
     private void manejarWS(HttpExchange ex) throws IOException {
+        String estado=" ";
+        String motivo=" ";
+        String temp=" ";
+        String ciudad=" ";
         String metodo = ex.getRequestMethod();
         String[] partes=ex.getRequestURI().getPath().split("/");
         if(metodo.equalsIgnoreCase("OPTIONS")){
@@ -112,15 +119,16 @@ public class ApiCentral {
             boolean primera = true;
             for(int i=0;i<central.getaestaciones().size();i++){
                 if(!primera){
-                    sb.append(";");
+                    sb.append(",");
                 }
                 primera=false;
                 sb.append(jsonEstacion(central.getaestaciones().get(i)));
             }
             sb.append("]");
             enviar(ex, 200, "application/json", sb.toString());
+            return;
         }
-        else if(metodo.equalsIgnoreCase("GET") && partes.length==3){
+        else if (metodo.equalsIgnoreCase("GET") && partes.length == 3){
             Estacion est= central.buscarEstacionMemoria(partes[2]);
             if(est==null){
                 error(ex,404,"WS_NO_ENCONTRADA","La " + partes[2]+ " no está registrada");
@@ -128,6 +136,7 @@ public class ApiCentral {
             else{
                 enviar(ex, 200, "application/json", jsonEstacion(est));
             }
+            return;
         }
         else if(metodo.equalsIgnoreCase("PUT") &&partes.length==4 & partes[3].equalsIgnoreCase("clima")){
             String cuerpo = new String(ex.getRequestBody().readAllBytes());
@@ -135,22 +144,63 @@ public class ApiCentral {
             if(!obj.has("estado")){
                 error(ex,400,"FALTAN_CAMPOS", "Falta el campo estado");
             }
-            else{
-                String estado = obj.get("estado").getAsString();
-                String motivo=null;
-                if(obj.has("motivo") && !obj.get("motivo").isJsonNull()){
-                    motivo=obj.get("motivo").getAsString();
-                }
-                String temp   = obj.get("temp").getAsString();
-                String ciudad = obj.get("ciudad").getAsString();
+            estado = obj.get("estado").getAsString();
+            motivo=null;
+            if(obj.has("motivo") && !obj.get("motivo").isJsonNull()){
+                motivo=obj.get("motivo").getAsString();
             }
+            temp= obj.get("temp").getAsString();
+            ciudad= obj.get("ciudad").getAsString();
             Estacion est= central.buscarEstacionMemoria(partes[2]);
             if(est==null){
                 error(ex,404,"WS_NO_ENCONTRADA","La " + partes[2]+ " no está registrada");
                 return;
             }
-            //COntinuar por aqui
+            String ip = ex.getRemoteAddress().getAddress().getHostAddress();
+            central.actualizarClima(partes[2], estado, motivo, temp, ciudad, ip);
+            enviar(ex, 200, "application/json",
+                    "{\"ws_id\":" + js(partes[2]) + ",\"clima\":" + js(estado) + "}");
+            return;
         }
+        else {
+            error(ex, 404, "RUTA_NO_ENCONTRADA", "No existe " + metodo + " " + ex.getRequestURI().getPath());
+        }
+    }
+    private static Map<String, String> parametros(String raw) {
+        Map<String, String> m = new HashMap<>();
+        if (raw == null) return m;
+        for (String par : raw.split("&")) {
+            int i = par.indexOf('=');
+            if (i > 0) {
+                m.put(URLDecoder.decode(par.substring(0, i), StandardCharsets.UTF_8),
+                        URLDecoder.decode(par.substring(i + 1), StandardCharsets.UTF_8));
+            }
+        }
+        return m;
+    }
+    public void manejarAuth(HttpExchange ex) throws IOException {
+        String metodo = ex.getRequestMethod();
+        if(!metodo.equalsIgnoreCase("POST")){
+            error(ex,405,"METODO_NO_PERMITIDO","uso del post");
+            return;
+        }
+        String cuerpo = new String(ex.getRequestBody().readAllBytes());
+        JsonObject obj = JsonParser.parseString(cuerpo).getAsJsonObject();
+        if (!obj.has("ws_id")||!obj.has("ubicacion")||!obj.has("credencial")) {
+            error(ex, 400, "FALTAN_CAMPOS", "Faltan ws_id, ubicacion o credencial");
+            return;
+        }
+        String wsId = obj.get("ws_id").getAsString();
+        String ubicacion = obj.get("ubicacion").getAsString();
+        String credencial = obj.get("credencial").getAsString();
+        String ip = ex.getRemoteAddress().getAddress().getHostAddress();
+        String clave=central.autentificar(wsId,ubicacion,credencial,ip);
+        if(clave==null){
+            error(ex, 401, "AUTH_FAIL", "Crencial no valida o WS no registrada");
+            return;
+        }
+        enviar(ex,200, "application/json",
+                "{\"ws_id\":" + js(wsId) + ",\"clave\":" + js(clave) + "}");
     }
 
 }

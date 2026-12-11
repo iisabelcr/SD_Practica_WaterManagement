@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -33,6 +34,8 @@ import java.time.Duration;
 
 
 public class WM_Central {
+    private static ConcurrentHashMap<String,String> ultimofo= new ConcurrentHashMap<>();
+    private static ConcurrentHashMap<String,String> inicioriego= new ConcurrentHashMap<>();
     // Para saber si una estación está fuera de servicio porque se le revocó la clave
     private static Set<String> revocadas=ConcurrentHashMap.newKeySet();
     //Esto se lo pregunte a la IA
@@ -590,6 +593,7 @@ public class WM_Central {
                 est.setVolumenacum(volumen);
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
                 //Solo vuelve a AVAILABLE si estaba regando: así no se pisa un OUT_OF_SERVICE o un LEAK
                 if (est.getEstado().equalsIgnoreCase("WATERING")) {
                     est.setEstado("AVAILABLE");
@@ -652,7 +656,7 @@ public class WM_Central {
                                 if (trama.length >= 2) {
                                     String codOperacion = trama[0];
                                     String idOperario = trama[1];
-
+                                    ultimofo.put(idOperario, Instant.now().toString());
                                     if (codOperacion.equalsIgnoreCase("WATERING_REQUEST") && trama.length >= 4) {
                                         String idEstacion = trama[2];
                                         String segundos = trama[3];
@@ -728,6 +732,7 @@ public class WM_Central {
         est.setEstado("WATERING");
         est.setOperarioId(idOperario);
         actualizarEstacionEnSistema(est);
+        inicioriego.put(idEstacion,Instant.now().toString());
         return true;
     }
 
@@ -739,6 +744,7 @@ public class WM_Central {
         if(est != null && est.getEstado().equalsIgnoreCase("WATERING")){
             est.setEstado("AVAILABLE");
             est.setOperarioId(null);
+            inicioriego.remove(idEstacion);
             est.setCaudalactual(0.0);
             actualizarEstacionEnSistema(est);
         }
@@ -788,6 +794,7 @@ public class WM_Central {
                             est.setEstado("WATERING");
                             est.setOperarioId(origen);
                             actualizarEstacionEnSistema(est);
+                            inicioriego.put(idEstacion,Instant.now().toString());
 
                             handler.enviarTrama("WATERING_REQUEST_ANSWER/" + origen + "/" + idEstacion + "/" + segundos, "central_engine");
                             // Si todo fue bien, 'error' permanece null
@@ -826,6 +833,7 @@ public class WM_Central {
                 est.setEstado("OUT_OF_SERVICE");
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
                 actualizarEstacionEnSistema(est);
                 Auditoria.log("CENTRAL", "local", "CAMBIO_ESTADO", idEstacion + ":OUT_OF_SERVICE");
                 aux=true;
@@ -885,6 +893,7 @@ public class WM_Central {
                 }
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
                 actualizarEstacionEnSistema(est);
                 enviarAFO(operario, "LEAK_ALERT/" + idEstacion);
             } else {
@@ -911,6 +920,7 @@ public class WM_Central {
                 }
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
 
                 actualizarEstacionEnSistema(est);
                 // Hay que avisar al operario de que se desconecta la estacoion que estaba en ese momento regando
@@ -926,7 +936,21 @@ public class WM_Central {
             }
         }
     }
-
+        public String autentificar(String id,String ubicacion,String credencial,String ip){
+            if(!validarEnRegistry(id,credencial)){
+                Auditoria.log(id,ip,"AUTH_FAIl","Credencial no válida o WS no registrada");
+            }
+            String clave=generarclave();
+            guardarclave(id,clave);
+            Estacion est=buscarEstacionMemoria(id);
+            if(est==null){
+                Estacion est2=new Estacion(id,ubicacion);
+                actualizarEstacionEnSistema(est2);
+            }
+            quitarevocada(id);
+            Auditoria.log(id,ip,"AUTH_OK","Clave entregada");
+            return clave;
+        }
     /**
      buscarEstacionMemoria permite consultar los datos en tiempo real desde la lista this.estaciones(yo puse getesatciones)
      sin perder rendimiento abriendo SQLite ni leer datos antiguos que pueden estar desfasados, mientras que actualizarEstacionEnSistema
