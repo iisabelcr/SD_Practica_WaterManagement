@@ -1,15 +1,24 @@
 package UA_SD.WM_Central;
 
+import UA_SD.MODELAJEDATOS.Clave;
 import UA_SD.MODELAJEDATOS.Estacion;
 import UA_SD.MODELAJEDATOS.Operario;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.net.Socket;
 import java.net.ServerSocket;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -20,9 +29,29 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
+import javax.crypto.KeyGenerator;
 import java.time.Duration;
 
+
 public class WM_Central {
+    private static ConcurrentHashMap<String,String> ultimofo= new ConcurrentHashMap<>();
+    private static ConcurrentHashMap<String,String> inicioriego= new ConcurrentHashMap<>();
+    // Para saber si una estación está fuera de servicio porque se le revocó la clave
+    private static Set<String> revocadas=ConcurrentHashMap.newKeySet();
+    //Esto se lo pregunte a la IA
+    private static final String REGISTRY_URL = System.getenv("REGISTRY_URL");
+    private static HttpClient clienteHttp = HttpClient.newHttpClient();
+    //Esto es para guardar las claves
+    private ConcurrentHashMap<String, String> claves= new ConcurrentHashMap<>();
+    //Hay que saber distinguir de lo que tenemos en la otra clase WM_W ,la central sirve para saber que tiempo hacia la ultima ve
+    //mientras que la WM_W es para saber donde esta cada estacion es decir ene que ciudad para saber consultar en OpenWeather
+    //mientras que la central necesita saber que tiempo hacia la ultima vez para si ha cambiado algo en el tiempo parar o reactivar la estacion
+    //y para poder enseñarselo al front
+    private ConcurrentHashMap<String, String[]> clima=new ConcurrentHashMap<>();
+    //Apuntar aquellas estacion que recibieron una alerta mientras regaban para que el riego termine con normalidad
+    private Set<String> aletaregaban= ConcurrentHashMap.newKeySet();
+    //Esta nos va a servir para saber si el profesor lo ha bloqueado a mano o si se ha bloqueado por el clima
+    private Set<String> bloquearclima= ConcurrentHashMap.newKeySet();
     //Se usan colecciones seguras para hilos porque las tocan el menú, los dos consumidores de Kafka y un hilo por cliente
     private List<Estacion> estaciones;
     private List<Operario> operarios;
@@ -65,7 +94,89 @@ public class WM_Central {
             this.estaciones = new CopyOnWriteArrayList<>(estaciones);
         }
     }
-
+    public void guardarclave(String id, String clave){
+        claves.put(id,clave);
+        Clave e=new Clave(id, clave);
+        DatabaseManager.guardarClave(e);
+    }
+    public void borrarclave(String id){
+        claves.remove(id);
+        DatabaseManager.borrarClave(id);
+    }
+    public void quitarevocada(String id){
+        if(revocadas.remove(id)){
+            activarEstacion(id);
+        }
+    }
+    public synchronized boolean restaurarClaves(String id){
+        Estacion est=buscarEstacionMemoria(id);
+        boolean restarurado=false;
+        if(est==null){
+            System.out.println("No existe");
+        }
+        else if(!claves.containsKey(id)){
+            System.out.println("Esa estación no tiene clave");
+        }
+        else{
+            revocadas.add(id);
+            bloquearEstacion(id);
+            borrarclave(id);
+            //Esto sirve para avisar al Monitor,que a traves de mapeoestacciones se guardaba todas aquellas estaciones que estaban conectadas es decir el
+            // clienthandler que es el objeto que maneja su conexion por socket con el monitor de esa estación, y se les avisaba de que su llave ya no vale,
+            // así se entera al momento y puede autenticarse otra vez.
+            ClientHandler han=mapeoestaciones.get(id);
+            if(han!=null){
+                han.escribirSocket("KEY_REVOKED/" + id);
+            }
+            restarurado=true;
+            Auditoria.log("CENTRAL", "local", "CLAVE_REVOCADA", "Claves de " + id + " restauradas");
+        }
+        return restarurado;
+    }
+    public String[] getClima(String id){
+        return clima.get(id);
+    }
+    public synchronized void actualizarClima(String id,String estado,String motivo,String temp,String ciudad, String ip){
+        String[] antiguo= clima.get(id);
+        String estado_anterior;
+        if(antiguo == null){
+            estado_anterior="OK";
+        }
+        else{
+            estado_anterior=antiguo[0];
+        }
+        clima.put(id,new String[]{estado,motivo,temp,ciudad});
+        if(estado_anterior.equalsIgnoreCase(estado)){
+            return;
+        }
+        else{
+            Estacion est=buscarEstacionMemoria(id);
+            if(est==null){
+                return ;
+            }
+            else{
+                if(estado.equalsIgnoreCase("ALERTA") && est.getEstado().equalsIgnoreCase("WATERING")){
+                    aletaregaban.add(id);
+                    System.out.println("Alerta en " + id + ": pero como estaba regando no se va a parar hasta que finalice");
+                    Auditoria.log("WM_W", ip, "ALERTA_CLIMA", id + " " + motivo +" " + "cuando se termine el riego esta estacion se parara");
+                }
+                else if(estado.equalsIgnoreCase("ALERTA") && !est.getEstado().equalsIgnoreCase("OUT_OF_SERVICE")){
+                    bloquearEstacion(id);
+                    bloquearclima.add(id);
+                    System.out.println("Alerta clima en " + id + ": " + motivo);
+                    Auditoria.log("WM_W", ip, "ALERTA_CLIMA", id + " " + motivo);
+                }
+                else if(estado.equalsIgnoreCase("OK")){
+                    aletaregaban.remove(id);
+                    if(bloquearclima.remove(id)){
+                        activarEstacion(id);
+                        Auditoria.log("WM_W", ip, "FIN_ALERTA_CLIMA", id);
+                    }
+                    System.out.println("Fin de alerta en" + id);
+                }
+            }
+        }
+    }
     public void menu(){
         Thread hiloConsoleMenu = new Thread(new Runnable() {
             @Override
@@ -78,6 +189,7 @@ public class WM_Central {
                     System.out.println("Opción 2: Bloquear estación=>Fuera de Servicio");
                     System.out.println("Opción 3: Activar / Desbloquear estación");
                     System.out.println("Opción 4: Ver el estado de todas las estaciones");
+                    System.out.println("Opción 5: Revocar claves de una estación");
                     System.out.println("========================================");
                     String opcion = scanner.nextLine();
 
@@ -160,6 +272,16 @@ public class WM_Central {
                         }
                         System.out.println("---------------------------------------------------------------------------------------------------\n");
                     }
+                    else if(opcion.equalsIgnoreCase("5")){
+                        System.out.println("Dame el id de la estacion a activar:");
+                        String idEstacion = scanner.nextLine().trim();
+                        if(restaurarClaves(idEstacion)){
+                            System.out.println("Clave de " + idEstacion + " revocada. La estación se ha quedado fuera de servicio.");
+                        }
+                        else{
+                            System.out.println("No se ha podido restaurar las claves");
+                        }
+                    }
                 }
             }
         });
@@ -168,14 +290,62 @@ public class WM_Central {
     public KafkaProducer<String, String> getProducer() {
         return producer;
     }
+    public void cargarClaves(String e,Clave c){
+        claves.put(e, c.getClave());
+    }
+    public boolean tieneClave(String id){
+        boolean verdad=false;
+        if(claves.containsKey(id)){
+            verdad=true;
+        }
+        return verdad;
+    }
+    public String claveDe(String id){
+        String cla = null;
+        if(claves.containsKey(id)){
+            cla=claves.get(id);
+        }
+        return cla;
+    }
+    public boolean validarEnRegistry(String wsId,String credencial){
+        try{
+            String url= REGISTRY_URL + "/ws/" + wsId + "/validar";
+            JsonObject cuerpo = new JsonObject();
+            cuerpo.addProperty("credencial",credencial);
+            HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(String.valueOf(cuerpo))).build();
+            HttpResponse<String> response = clienteHttp.send(request, HttpResponse.BodyHandlers.ofString());
+            if(response.statusCode()!=200){
+                return false;
+            }
+            //Esto se pone porque con el 200 no basta sabes se necesita leer si "valida" es true o false
+            JsonObject resp = JsonParser.parseString(response.body()).getAsJsonObject();
+            return resp.get("valida").getAsBoolean();
+
+        }catch(Exception e){
+            System.out.println("Registry no disponible");
+            return false;
+        }
+    }
+    //Este metodo se lo pedi a la ia porque no sabia cuales eran los metodos para generar claves
+    public String generarclave(){
+        try{KeyGenerator generar= KeyGenerator.getInstance("AES");
+        generar.init(256);
+        byte[] bytes= generar.generateKey().getEncoded();
+        return Base64.getEncoder().encodeToString(bytes);
+        } catch (NoSuchAlgorithmException e) {
+            throw new RuntimeException(e);
+        }
+
+    }
     public static void main(String[] args){
         String puerto;
         String ipKafka;
         String puertoKafka;
 
         try {
+            // Validamos que se pasen los 3 parámetros mínimos exigidos no se si son 3 o 4 por ahora son 4
             // Validamos que se pasen los 3 parámetros mínimos exigidos
-            if (args.length < 3) {
+            if (args.length < 4) {
                 System.out.println("Indicame el puerto_socket ip_broker_kafka puerto_broker_kafka");
                 System.exit(1);// Detiene la ejecución limpia y controlada si faltan argumentos
             }
@@ -183,11 +353,22 @@ public class WM_Central {
             puerto = args[0];
             ipKafka = args[1];
             puertoKafka = args[2];
-
+            //Sirve par alocal y para el railway eso se lo pregunte a la ia
+            String puertoApi = System.getenv("PORT");
+            if (puertoApi == null) {
+                puertoApi = args[3];
+            }
             DatabaseManager.initDatabase();
             WM_Central central = new WM_Central();
             List<Estacion> guardadasestaciones = DatabaseManager.leerTodasEstaciones();
 
+            for(int i = 0; i < guardadasestaciones.size(); i++){
+                String e = guardadasestaciones.get(i).getId();
+                Clave c= DatabaseManager.obtenerClave(e);
+                if(c !=null){
+                    central.cargarClaves(e,c);
+                }
+            }
             //Al arrancar ninguna estación está conectada. Se conserva OUT_OF_SERVICE (bloqueo manual)
             //y el cambio se guarda también en la BD para que memoria y BD queden iguales
             for(int i = 0; i < guardadasestaciones.size(); i++){
@@ -210,6 +391,11 @@ public class WM_Central {
             central.incioconsumidorkafkaengine(ipKafka, puertoKafka, "engine_central");
 
             central.menu();
+            try {
+                new ApiCentral(central, Integer.parseInt(puertoApi)).iniciar();
+            } catch (IOException e) {
+                System.err.println("No se pudo iniciar Api central: " + e.getMessage());
+            }
             try {
                 new WebPanel(central, WebPanel.puertoPorDefecto()).iniciar();
             } catch (IOException e) {
@@ -272,6 +458,19 @@ public class WM_Central {
             enviarmensajekafka(mensaje, "central_fo", operario);
         }
     }
+    public void enviaraengine(String idest,String mensaje){
+        String clave= claveDe(idest);
+        if(clave==null){
+            System.out.println("No se envia a ese id porque no tiene clave");
+        }
+        else{
+            try{
+                enviarmensajekafka(Cifrado.encrypt(mensaje, clave), "central_engine", idest);
+            }catch(Exception e){
+                System.out.println("No se pudo mandar este mensaje mediante kafka");
+            }
+        }
+    }
     /*
     Por un lado, tenemos la siguiente función, que se encarga de configurar e iniciar
     el consumidor de Kafka para escuchar y recibir los mensajes del Engine. Por otro lado,
@@ -304,9 +503,27 @@ public class WM_Central {
                         try {
                             ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(100));
                             for (ConsumerRecord<String, String> record : records) {
-                                String textoCompleto = record.value();
-                                String[] trama = textoCompleto.split("/");
-                                if (trama.length >= 2) {
+                                String idWS= record.key();
+                                if(idWS==null){
+                                    System.out.println("Mensaje sin idWS");
+                                    continue;
+                                }
+                                String clave= claveDe(idWS);
+                                if(clave==null){
+                                    Auditoria.log(idWS,"kafka","DECRYPT_FAIL","La estacion no tiene clave porque esta revocada o esta sin autentificar");
+                                    enviarmensajekafka("KEY_INVALID/" + idWS, "central_engine", idWS);
+                                    continue;
+                                }
+                                String textodescifrado;
+                                try{
+                                         textodescifrado=Cifrado.decrypt(record.value(),clave);
+                                    }catch(Exception e){
+                                        Auditoria.log(idWS,"kafka","DECRYPT_FAIL","Mensaje no se pudo descifrar");
+                                        enviarmensajekafka("KEY_INVALID/" + idWS, "central_engine", idWS);
+                                        continue;
+                                    }
+                                String[] trama = textodescifrado.split("/");
+                                if (trama.length >= 2 && trama[1].equalsIgnoreCase(idWS)) {
                                     procesarMensajeEngine(trama);
                                 } else {
                                     System.out.println("Fallo de numero de slipts en la trama");
@@ -375,17 +592,26 @@ public class WM_Central {
                 est.setVolumenacum(volumen);
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
                 //Solo vuelve a AVAILABLE si estaba regando: así no se pisa un OUT_OF_SERVICE o un LEAK
                 if (est.getEstado().equalsIgnoreCase("WATERING")) {
                     est.setEstado("AVAILABLE");
                 }
                 actualizarEstacionEnSistema(est);
                 enviarAFO(idOperario, "WATERING_END/" + idEstacion + "/" + tiempo + "/" + volumen);
+                //Tengo que añadir lo nuevo de la practica aqui el motivo es porque le llega una alerta a una estacion
+                //pero claro no puede parar de regar la estacion entonces cuando ya pare de regar aqui es cuando la bloqueo por que hay una alerta claro
+                //sino hubiera una alerta no la pararia
+                if(aletaregaban.remove(idEstacion)){
+                    bloquearEstacion(idEstacion);
+                    bloquearclima.add(idEstacion);
+                    System.out.println("Se bloqueo la estacion " + idEstacion + " debido a una alerta");
+                }
             }
             else if (mensaje.equalsIgnoreCase("MANUAL_REQUEST") && trama.length >= 3) {
                 String error = iniciarRiegoManual(idEstacion, trama[2], "MANUAL");
                 if (error!=null) {
-                    enviarmensajekafka("MANUAL_DENIED/" + idEstacion + "/" + error, "central_engine");
+                    enviaraengine(idEstacion,"MANUAL_DENIED/" + idEstacion + "/" + error);
                 }
             }
             else {
@@ -429,7 +655,7 @@ public class WM_Central {
                                 if (trama.length >= 2) {
                                     String codOperacion = trama[0];
                                     String idOperario = trama[1];
-
+                                    ultimofo.put(idOperario, Instant.now().toString());
                                     if (codOperacion.equalsIgnoreCase("WATERING_REQUEST") && trama.length >= 4) {
                                         String idEstacion = trama[2];
                                         String segundos = trama[3];
@@ -505,6 +731,7 @@ public class WM_Central {
         est.setEstado("WATERING");
         est.setOperarioId(idOperario);
         actualizarEstacionEnSistema(est);
+        inicioriego.put(idEstacion,Instant.now().toString());
         return true;
     }
 
@@ -516,6 +743,7 @@ public class WM_Central {
         if(est != null && est.getEstado().equalsIgnoreCase("WATERING")){
             est.setEstado("AVAILABLE");
             est.setOperarioId(null);
+            inicioriego.remove(idEstacion);
             est.setCaudalactual(0.0);
             actualizarEstacionEnSistema(est);
         }
@@ -565,6 +793,7 @@ public class WM_Central {
                             est.setEstado("WATERING");
                             est.setOperarioId(origen);
                             actualizarEstacionEnSistema(est);
+                            inicioriego.put(idEstacion,Instant.now().toString());
 
                             handler.enviarTrama("WATERING_REQUEST_ANSWER/" + origen + "/" + idEstacion + "/" + segundos, "central_engine");
                             // Si todo fue bien, 'error' permanece null
@@ -603,10 +832,11 @@ public class WM_Central {
                 est.setEstado("OUT_OF_SERVICE");
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
                 actualizarEstacionEnSistema(est);
+                Auditoria.log("CENTRAL", "local", "CAMBIO_ESTADO", idEstacion + ":OUT_OF_SERVICE");
                 aux=true;
-                String mensajeKafkaEngine = "BLOQUEAR/" + idEstacion;
-                enviarmensajekafka(mensajeKafkaEngine, "central_engine");
+                enviaraengine(idEstacion,"BLOQUEAR/" + idEstacion);
                 if(regaba){
                     //Si habia algun operario regando(es decir si el estado de la esatcion era WATERING)
                     //se le manda atraves de kafka lo de fin de riego
@@ -641,8 +871,7 @@ public class WM_Central {
                 est.setOperarioId(null);
                 actualizarEstacionEnSistema(est);
                 aux=true;
-                String mensajeKafkaEngine = "ACTIVAR/" + idEstacion;
-                enviarmensajekafka(mensajeKafkaEngine, "central_engine");
+                enviaraengine(idEstacion,"ACTIVAR/" + idEstacion);
             }
         }
         return aux;
@@ -662,6 +891,7 @@ public class WM_Central {
                 }
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
                 actualizarEstacionEnSistema(est);
                 enviarAFO(operario, "LEAK_ALERT/" + idEstacion);
             } else {
@@ -688,6 +918,7 @@ public class WM_Central {
                 }
                 est.setCaudalactual(0.0);
                 est.setOperarioId(null);
+                inicioriego.remove(idEstacion);
 
                 actualizarEstacionEnSistema(est);
                 // Hay que avisar al operario de que se desconecta la estacoion que estaba en ese momento regando
@@ -703,7 +934,23 @@ public class WM_Central {
             }
         }
     }
-
+    //Metodo nuevo
+        public String autentificar(String id,String ubicacion,String credencial,String ip){
+            if(!validarEnRegistry(id,credencial)){
+                Auditoria.log(id,ip,"AUTH_FAIL","Credencial no válida o WS no registrada");
+                return null;
+            }
+            String clave=generarclave();
+            guardarclave(id,clave);
+            Estacion est=buscarEstacionMemoria(id);
+            if(est==null){
+                Estacion est2=new Estacion(id,ubicacion);
+                actualizarEstacionEnSistema(est2);
+            }
+            quitarevocada(id);
+            Auditoria.log(id,ip,"AUTH_OK","Clave entregada");
+            return clave;
+        }
     /**
      buscarEstacionMemoria permite consultar los datos en tiempo real desde la lista this.estaciones(yo puse getesatciones)
      sin perder rendimiento abriendo SQLite ni leer datos antiguos que pueden estar desfasados, mientras que actualizarEstacionEnSistema
