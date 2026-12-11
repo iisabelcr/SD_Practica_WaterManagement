@@ -1,19 +1,15 @@
-package UA_SD.WM_WS;
+package UA_SD.WM_W;
 import UA_SD.MODELAJEDATOS.Estacion;
-import UA_SD.WM_Central.WM_Central;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import java.io.*;
 import java.net.*;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
 import java.util.concurrent.ConcurrentHashMap;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 public class WM_W {
