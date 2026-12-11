@@ -936,6 +936,7 @@ public class WM_Central {
             }
         }
     }
+    //Metodo nuevo
         public String autentificar(String id,String ubicacion,String credencial,String ip){
             if(!validarEnRegistry(id,credencial)){
                 Auditoria.log(id,ip,"AUTH_FAIl","Credencial no válida o WS no registrada");

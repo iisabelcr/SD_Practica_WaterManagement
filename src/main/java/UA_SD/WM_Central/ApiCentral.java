@@ -25,14 +25,16 @@ public class ApiCentral {
         this.server = HttpServer.create(new InetSocketAddress(puerto), 0);
         server.createContext("/ws", ex -> proteger(ex, this::manejarWS));
         //server.createContext("/operarios", ex -> proteger(ex, this::manejarOperarios));
-        //server.createContext("/riegos", ex -> proteger(ex, this::manejarRiegos));
+        server.createContext("/riegos", ex -> proteger(ex, this::manejarRiegos));
         //server.createContext("/eventos", ex -> proteger(ex, this::manejarEventos));
         server.setExecutor(Executors.newFixedThreadPool(4));
     }
+
     public void iniciar() {
         server.start();
         System.out.println("[API_Central] escuchando en el puerto " + server.getAddress().getPort());
     }
+
     private interface Manejador {
         void atender(HttpExchange ex) throws Exception;
     }
@@ -47,6 +49,7 @@ public class ApiCentral {
             ex.close();
         }
     }
+
     private static void enviar(HttpExchange ex, int codigo, String tipo, String cuerpo) throws IOException {
         byte[] datos = cuerpo.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", tipo);
@@ -58,6 +61,7 @@ public class ApiCentral {
             os.write(datos);
         }
     }
+
     private static String js(String s) {
         if (s == null) return "null";
         StringBuilder sb = new StringBuilder("\"");
@@ -76,9 +80,11 @@ public class ApiCentral {
         }
         return sb.append('"').toString();
     }
+
     private static void error(HttpExchange ex, int codigo, String nombrerror, String cuerpoerror) throws IOException {
         enviar(ex, codigo, "application/json","{\"error\":"+ js(nombrerror) + ",\"mensaje\":" +js(cuerpoerror));
     }
+
     private String jsonEstacion(Estacion est){
         String id = est.getId();
         String tclima;
@@ -99,6 +105,7 @@ public class ApiCentral {
                 .append(central.getMapeoestaciones().containsKey(id)).append(",\"tiene_clave\":").append(false).append(",\"clima\":").append(tclima).append("}");
         return stb2.toString();
     }
+
     private void manejarWS(HttpExchange ex) throws IOException {
         String estado=" ";
         String motivo=" ";
@@ -166,6 +173,7 @@ public class ApiCentral {
             error(ex, 404, "RUTA_NO_ENCONTRADA", "No existe " + metodo + " " + ex.getRequestURI().getPath());
         }
     }
+
     private static Map<String, String> parametros(String raw) {
         Map<String, String> m = new HashMap<>();
         if (raw == null) return m;
@@ -178,6 +186,7 @@ public class ApiCentral {
         }
         return m;
     }
+
     public void manejarAuth(HttpExchange ex) throws IOException {
         String metodo = ex.getRequestMethod();
         if(!metodo.equalsIgnoreCase("POST")){
@@ -196,11 +205,63 @@ public class ApiCentral {
         String ip = ex.getRemoteAddress().getAddress().getHostAddress();
         String clave=central.autentificar(wsId,ubicacion,credencial,ip);
         if(clave==null){
-            error(ex, 401, "AUTH_FAIL", "Crencial no valida o WS no registrada");
+            error(ex, 401, "AUTH_FAIL", "Credencial no valida o WS no registrada");
             return;
         }
         enviar(ex,200, "application/json",
                 "{\"ws_id\":" + js(wsId) + ",\"clave\":" + js(clave) + "}");
     }
 
+
+    public void manejarRiegos(HttpExchange ex) throws IOException {
+        String metodo = ex.getRequestMethod();
+        if(!metodo.equalsIgnoreCase("GET")){
+            error(ex,405,"RUTA_NO_ENCONTRADA","Solo GET en eventos");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("[");
+        boolean primera = true;
+        for(int i=0;i<central.getaestaciones().size();i++){
+            if(!primera){
+                sb.append(",");
+            }
+            primera=false;
+            if(central.getaestaciones().get(i).getEstado().equalsIgnoreCase("Watering")){
+                sb.append("{\"ws_id\":").append(js(central.getaestaciones().get(i).getId()))
+                        .append(",\fo_id\":").append(js(central.getaestaciones().get(i).getOperarioId()))
+                        .append(",\"caudal\":").append(central.getaestaciones().get(i).getCaudalactual())
+                        .append(",\"volumen\":").append(central.getaestaciones().get(i).getVolumenacum())
+                        .append(",\"estado\":\"EN_CURSO\"") .append("}");
+            }
+            sb.append(jsonEstacion(central.getaestaciones().get(i)));
+        }
+        sb.append("]");
+        enviar(ex, 200, "application/json", sb.toString());
+        return;
+    }
+    public void manejarOperarios(HttpExchange ex) throws IOException {
+        String metodo = ex.getRequestMethod();
+        if(!metodo.equalsIgnoreCase("GET")){
+            error(ex,404,"RUTA_NO_ENCONTRADA","Solo GET en eventos");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("[");
+        boolean primera = true;
+        for(int i=0;i<central.getaestaciones().size();i++){
+            if(!primera){
+                sb.append(",");
+            }
+            primera=false;
+            if(central.getaestaciones().get(i).getEstado().equalsIgnoreCase("Watering") && central.getaestaciones().get(i).getOperarioId()!=null && central.getaestaciones().get(i).getOperarioId().equalsIgnoreCase("CENTRAL") && central.getaestaciones().get(i).getOperarioId().equalsIgnoreCase("MANUAL")){
+                sb.append(",\fo_id\":").append(js(central.getaestaciones().get(i).getOperarioId()))
+                        .append(",\"estado\":\"EN_REGANDO\"").append(",\"ws_id\":").append(central.getaestaciones().get(i).getId())
+                        .append(",\"ip\":null")
+                         .append("}");
+            }
+            sb.append(jsonEstacion(central.getaestaciones().get(i)));
+        }
+        sb.append("]");
+        enviar(ex, 200, "application/json", sb.toString());
+        return;
+    }
 }
