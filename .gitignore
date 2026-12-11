@@ -49,3 +49,6 @@ target/classes/UA_SD/WM_Central$1.class
 target/classes/UA_SD/WM_Central.class
 target/classes/UA_SD/DatabaseManager.class
 target/classes/UA_SD/ClientHandler.class
+auditoria.log
+.env
+.env.local

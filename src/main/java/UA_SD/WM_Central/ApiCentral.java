@@ -254,9 +254,9 @@ public class ApiCentral {
                     sb.append(",");
                 }
                 primera=false;
-                sb.append("{\"fo_id\":").append(js(fo))       // ② empieza por { y con \"
+                sb.append("{\"fo_id\":").append(js(central.getaestaciones().get(i).getOperarioId()))       // ② empieza por { y con \"
                         .append(",\"estado\":\"REGANDO\"")           // ④ REGANDO
-                        .append(",\"ws_id\":").append(js(est.getId()))   // ③ con js()
+                        .append(",\"ws_id\":").append(js(central.getaestaciones().get(i).getId()))   // ③ con js()
                         .append(",\"ip\":null").append("}");
             }
         }
