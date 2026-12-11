@@ -2,12 +2,23 @@ package UA_SD.WM_WS;
 
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.Scanner;
+
 public class WM_M {
     // Atributos de la WS (compartidos por todos los hilos):
     private static String idWS;
     private static String ubicacion;
     private static String ipCentral;
     private static int puertoCentral;
+    private static String registryUrl; // URL de registro (HTTPS)
+
+    // Estados de avería, seguridad y conexión:
+    private static volatile String credencialWS = null;
+    private static volatile String claveSimetricaWS = null; // Clave única entregada por WM_Central para el Engine
+    private static volatile boolean registrada = false;
+    private static volatile boolean autenticada = false;
     private static volatile boolean averia = true; // Se inicializa a true hasta que se conecte el engine
 
     // Variables para la conexión con Central:
@@ -17,49 +28,56 @@ public class WM_M {
     private static volatile boolean centralConectada = false;
     private static volatile boolean engineConectado = false;
 
-    //Tramas para la comuncicación a través de los sockets:
-    private static String tramaRegistro() { return "REGISTER/" + idWS + "/" + ubicacion; }
-    private static String tramaAveria() { return "LEAK/" + idWS; }
-    private static String tramaRecuperacion() { return "LEAK_RESOLVED/" + idWS; }
-    private static String tramaEstado() { return "STATUS/" + idWS + "/" + (centralConectada ? "CENTRAL_OK" : "CENTRAL_KO"); }
+    // Control de consola para que no aparezcan mensajes mientras está activo el menú
+    private static volatile boolean menuActivo = false;
+
+    //Tramas para la comuncicación del monitor con Central, una vez se haya autenticado:
+    private static String tramaAutenticacion() { return "AUTH|" + idWS + "|" + (credencialWS != null ? credencialWS : ""); }
+    private static String tramaAveria() { return "LEAK|" + idWS; }
+    private static String tramaRecuperacion() { return "LEAK_RESOLVED|" + idWS; }
+    private static String tramaEstado() { return "STATUS|" + idWS + "|" + (centralConectada && autenticada ? "CENTRAL_OK" : "CENTRAL_KO"); }
+
     /**
      * Clase interna que permite la comunicación entre el Monitor y el Engine de la WS de forma asíncrona
      * HiloServidorEngine
      */
     static class HiloServidorEngine extends Thread {
-        private int puertoServidor;
+        private final int puertoServidor;
 
         public HiloServidorEngine(int puerto) {
             this.puertoServidor = puerto;
         }
 
+        @Override 
         public void run() {
-            try {
-                ServerSocket servidor = new ServerSocket(puertoServidor);
-                System.out.println("Monitor a la escucha del Engine en el puerto local " + puertoServidor + "...");
+            try (ServerSocket servidor = new ServerSocket(puertoServidor);) {
+                logAsync("Monitor a la escucha del Engine en el puerto local " + puertoServidor + "...");
 
                 while (true) {
                     Socket socketEngine = servidor.accept(); // El Monitor espera indefinidamente hasta que se conecte el Engine
                     engineConectado = true;
-                    mostrarEstado();
+                    logAsync("Conexión establecida con el Engine.");
 
-                    System.out.println("Conexión establecida con el Engine");
-                    
+                    // Si ya tenemos clave simétrica de Central, se la pasamos al Engine al conectar:
+                    if (claveSimetricaWS != null && !claveSimetricaWS.isBlank()) {
+                        enviarClaveAEngine(socketEngine, claveSimetricaWS);
+                    }
+
+                    mostrarEstado();
                     comprobarSalud(socketEngine); // Iniciamos la comprobación periódica del estado de salud
                     
                     // Se cierra el socket (y se procesa la excepción, en caso de que la haya)
                     try {
                         socketEngine.close();
-                        engineConectado = false;
-                        mostrarEstado();
                     } catch (IOException e) { }
 
-                    System.out.println("Engine desconectado. Restableciendo conexión...");
+                    engineConectado = false;
+                    mostrarEstado();
+                    logAsync("Engine desconectado. Esperando nueva conexión...");
                 }
             
             } catch (Exception e) {
-                System.out.println("Fallo crítico en el Servidor del Monitor");
-                System.out.println("Error: " + e.getMessage());
+                logAsync("Fallo crítico en el Servidor del Monitor: " + e.getMessage());
                 System.exit(1);
             }
         }
@@ -73,11 +91,11 @@ public class WM_M {
 
             if (nuevaAveria) {
                 notificarCentral(tramaAveria());
-                System.out.println("Se ha producido una avería en la WS. Esperando recuperación...");
+                logAsync("Se ha producido una avería en la WS. Esperando recuperación...");
 
             } else {
                 notificarCentral(tramaRecuperacion());
-                System.out.println("La WS se ha recuperado de la avería");
+                logAsync("La WS se ha recuperado de la avería.");
             }
 
             mostrarEstado();
@@ -119,7 +137,7 @@ public class WM_M {
                             break;
 
                         default:
-                            System.err.println("Respuesta de salud desconocida: " + respuesta);
+                            logAsync("Respuesta de salud desconocida: " + respuesta);
                             break;
                     }
 
@@ -127,16 +145,15 @@ public class WM_M {
                 }
 
             } catch (Exception e) {
-                System.out.println("Se ha perdido la conexión con el Engine. Reconectando...");
-                System.out.println("Error: " + e.getMessage());
+                logAsync("Se ha perdido la conexión con el Engine: " + e.getMessage());
                 actualizarAveria(true);
 
             }
         }
 
         private void notificarCentral(String mensaje) {
-            if (!enviarCentral(mensaje)) {
-                System.out.println("Sin conexión con Central: el estado se sincronizará al reconectar");
+            if (!autenticada || !enviarCentral(mensaje)) {
+                logAsync("Sin conexión/autenticación con Central: el estado se sincronizará al reconectar.");
             }
         }
     }
@@ -151,7 +168,11 @@ public class WM_M {
         @Override
         public void run() {
             while (true) {
-                if (conectarCentral()) {
+                if (credencialWS == null || credencialWS.isBlank()) { // Si la credencial es inválida o no existe
+                    autenticada = false;
+                    logAsync("WS sin credencial registrada. Usa la opción de registro en WM_Registry desde el menú.");
+                
+                } else if (conectarYAutenticarCentral()) {
                     if (averia) {
                         enviarCentral(tramaAveria()); // Si hay avería, hay que notificar a Central
                     }
@@ -159,15 +180,15 @@ public class WM_M {
                     escucharCentral(); // Mientras Central siga conectada, el hilo se quedará parado en esta función
                     desconectarCentral();
                     mostrarEstado();
-                    System.out.println("Se ha perdido la conexión con Central");
+                    logAsync("Se ha perdido la conexión con Central.");
                 }
 
-                System.out.println("Restableciendo conexión con Central en 5 segundos...");
                 try {
                     Thread.sleep(5000);
 
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                    break;
                 }
             }
         }
@@ -176,50 +197,65 @@ public class WM_M {
 
 
     /**
-     * Función que permite la conexión con el socket de Central
+     * Conecta con Central y envía la credencial obtenida a través de Registry.
+     * FALTA: Cambiar Socket por SSLSocketFactory para canal TLS con WM_Central y cifrar/descifrar tramas.
      * @return booleano que indica el éxito de la conexión
      */
-    private static boolean conectarCentral() {
+    private static boolean conectarYAutenticarCentral() {
         Socket socket = null;
         try {
             socket = new Socket();
             socket.connect(new InetSocketAddress(ipCentral, puertoCentral), 5000);
 
             // Se crean los canales y se guardan. De esta forma es más fácil enviar y leer mensajes
-            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            PrintWriter out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
 
-            out.println(tramaRegistro());
+            out.println(tramaAutenticacion());
 
             socket.setSoTimeout(5000); // Tiempo máximo para la respuesta del registro
             String respuesta = in.readLine();
             socket.setSoTimeout(0); // Después, espera sin límite
 
             if (respuesta == null) {
-                throw new IOException("Central cerró la conexión durante el registro");
+                throw new IOException("Central cerró la conexión durante la autenticación");
             }
 
-            if (!respuesta.trim().startsWith("OK")) {
-                System.err.println("Central ha denegado el registro de la WS: " + respuesta);
+            respuesta = respuesta.trim();
+
+            if (respuesta.startsWith("AUTH_OK")) {
+                String[] partes = respuesta.split("\\|", 2);
+                String nuevaClave = (partes.length == 2) ? partes[1].trim() : ""; // Guardamos la clave
+
+                synchronized (WM_M.class) {
+                    socketCentral = socket;
+                    entradaCentral = in;
+                    salidaCentral = out;
+                    centralConectada = true;
+                    autenticada = true;
+
+                    // Establecemos la clave simétrica:
+                    if (!nuevaClave.isEmpty()) {
+                        claveSimetricaWS = nuevaClave;
+                    }
+                }
+
+                logAsync("Autenticación correcta en Central. Clave simétrica actualizada.");
+                // FALTA: Pasar claveSimetricaWS al Engine activo si ya está conectado.
+                mostrarEstado();
+                return true;
+            } else {
+                autenticada = false;
+                claveSimetricaWS = null;
+
+                logAsync("Central ha denegado la autenticación (" + respuesta + "). Revisa registro/credencial.");
                 socket.close();
-                System.exit(1); // Se aborta la estación
+                return false;
             }
-
-            synchronized (WM_M.class) {
-                socketCentral = socket;
-                entradaCentral = in;
-                salidaCentral = out;
-                centralConectada = true;
-            }
-
-            System.out.println("WS registrada en Central (" + respuesta.trim() + ")");
-            mostrarEstado();
-
-            return true;
 
         } catch (Exception e) {
-            System.out.println("No se ha podido conectar con Central");
-            System.out.println("Error: " + e.getMessage());
+            autenticada = false;
+            logAsync("No se ha podido conectar/autenticar con Central: " + e.getMessage());
 
             try {
                 if (socket != null) socket.close();
@@ -237,14 +273,13 @@ public class WM_M {
      * @return booleano que determina si se ha enviado la trama con éxito o no
      */
     private static synchronized boolean enviarCentral(String trama) {
-        if (!centralConectada || salidaCentral == null) {
+        if (!centralConectada || !autenticada || salidaCentral == null) {
             return false;
         }
 
         salidaCentral.println(trama);
         if (salidaCentral.checkError()) { // En caso de error, se desconecta la conexión con Central
             desconectarCentral();
-
             return false;
         }
 
@@ -259,11 +294,25 @@ public class WM_M {
     private static void escucharCentral() {
         try {
             String linea;
-            while ((linea = entradaCentral.readLine()) != null) {
-                if (!linea.trim().startsWith("OK")) {
-                    System.out.println("[Central] " + linea.trim());
+            while (entradaCentral != null && (linea = entradaCentral.readLine()) != null) {
+                linea = linea.trim();
+                if (linea.isEmpty()) continue;
+
+                // Si Central revoca la clave, invalidamos sesión y obligamos a que se reautentique la estación desde el menú
+                if (linea.equalsIgnoreCase("KEY_REVOKED") || linea.startsWith("REVOKE")) {
+                    claveSimetricaWS = null;
+                    autenticada = false;
+                    logAsync("¡ALERTA! Central ha revocado la clave de " + idWS + ". Usa 'Reautenticar en Central' en el menú.");
+                    mostrarEstado();
+                    break;
+                }
+
+                // Si manda cualquier otra cosa que no empiece por OK, se mostrará por pantalla:
+                if (!linea.startsWith("OK")) {
+                    logAsync("[Central] " + linea);
                 }
             }
+
         } catch (IOException e) {} // Si lanza una excepción, deja de escuchar
     }
 
@@ -274,6 +323,7 @@ public class WM_M {
      */
     private static synchronized void desconectarCentral() {
         centralConectada = false;
+        autenticada = false;
         salidaCentral = null;
         try {
             if (socketCentral != null) socketCentral.close();
@@ -283,13 +333,204 @@ public class WM_M {
 
 
     /**
+     * Registra la WS solicitando el alta en Registry.
+     */
+    private static void registrarEnRegistry() {
+        logAsync("Solicitando alta de " + idWS + " (" + ubicacion + ") en " + registryUrl + " ...");
+        // FALTA: Hacer POST a {registryUrl}/ws con {"ws_id": idWS, "ubicacion": ubicacion} sobre HTTPS/TLS.
+        // Simulación temporal hasta conectar el cliente REST real:
+        // Si la respuesta es 201, guardar credencial y registrada = true.
+        logAsync("[FALTA]");
+    }
+
+
+
+    /**
+     * Da de baja a la WS en el Registry.
+     */
+    private static void darDeBajaEnRegistry() {
+        // Por si la WS no tiene credencial en primer lugar:
+        if (credencialWS == null || credencialWS.isBlank()) {
+            logAsync("No hay credencial almacenada para dar de baja " + idWS + ".");
+            return;
+        }
+
+        logAsync("Solicitando baja de " + idWS + " en " + registryUrl + " ...");
+        // FALTA: Hacer DELETE a {registryUrl}/ws/{idWS} con cabecera X-WS-Credencial.
+        // Si responde 200, borrar credencial local y poner registrada = false y autenticada = false.
+        logAsync("[FALTA]");
+    }
+
+
+
+    /**
+     * Solicita la autenticación en Central. Sirve, también, para reautenticar en caso de fallo.
+     */
+    private static void autenticacionCentral() {
+        // No se puede autenticar una WS sin credencial:
+        if (credencialWS == null || credencialWS.isBlank()) {
+            logAsync("No puedes autenticarte sin credencial. Registra primero la WS en Registry.");
+            return;
+        }
+
+        logAsync("Solicitando autenticación en Central...");
+        desconectarCentral();
+        conectarYAutenticarCentral();
+    }
+
+
+
+    /**
+     * Guarda la credencial enviada por Registry para la WS.
+     * @param credencial
+     */
+    private static void guardarCredencialLocal(String credencial) {
+        credencialWS = credencial;
+        registrada = (credencial != null && !credencial.isBlank());
+        
+        try {
+            Path ruta = Paths.get("credencial_" + idWS + ".txt"); // Guardamos la ruta del fichero donde se almacena
+            
+            if (registrada) {
+                Files.writeString(ruta, credencialWS, StandardCharsets.UTF_8);
+            
+            } else {
+                Files.deleteIfExists(ruta); // Si registrada es false, se elimina el archivo de la credencial
+            }
+
+        } catch (IOException e) {
+            logAsync("Error al guardar/borrar credencial local: " + e.getMessage());
+        }
+    }
+
+
+
+    /**
+     * Carga la credencial almacenada en el fichero txt.
+     */
+    private static void cargarCredencialLocal() {
+        try {
+            Path ruta = Paths.get("credencial_" + idWS + ".txt");
+
+            if (Files.exists(ruta)) {
+                String credencialLeida = Files.readString(ruta, StandardCharsets.UTF_8).trim();
+                if (!credencialLeida.isEmpty()) {
+                    credencialWS = credencialLeida;
+                    registrada = true;
+                }
+            }
+
+        } catch (IOException e) {
+            logAsync("No se pudo leer la credencial local previa: " + e.getMessage());
+        }
+    }
+
+
+
+    /**
+     * Envía la credencial obtenida al Engine
+     */
+    private static void enviarClaveAEngine(Socket socketEngine, String clave) {
+        // FALTA: Acordar el formato de mensaje Monitor -> Engine para entregar la clave simétrica
+        // (por ejemplo: "KEY|" + clave) y cifrar/descifrar mensajes Engine <-> Central con AES-GCM.
+        escribirSocket(socketEngine, "KEY|" + clave);
+    }
+
+
+
+    /**
+     * Muestra el menú.
+     */
+    private static void mostrarMenu() {
+        System.out.println("+---------------------------------------+");
+        System.out.println("|       WATERING STATION: MONITOR       |");
+        System.out.println("+---------------------------------------+\n");
+
+        System.out.println("ID: " + idWS);
+        System.out.println("----------------------------------------\n");
+        System.out.println("1. Registrar WS en Registry");
+        System.out.println("2. Dar de baja WS en Registry");
+        System.out.println("3. Autenticar / Reautenticar en Central");
+        System.out.println("4. Ver estado completo de la WS y claves");
+        System.out.println("5. Salir");
+        System.out.print("Elige una opción: ");
+    }
+
+
+
+    /**
+     * LLeva a cabo el manejo de las opciones del menú.
+     */
+    private static void ejecutarBucleMenu() {
+        Scanner scanner = new Scanner(System.in);
+        while (true) {
+            menuActivo = true;
+            mostrarMenu();
+            String opcion = scanner.nextLine().trim();
+            menuActivo = false;
+
+            switch (opcion) {
+                case "1":
+                    registrarEnRegistry();
+                    break;
+                case "2":
+                    darDeBajaEnRegistry();
+                    break;
+                case "3":
+                    autenticacionCentral();
+                    break;
+                case "4":
+                    mostrarEstado();
+                    break;
+                case "5":
+                    logAsync("Cerrando Monitor...");
+                    desconectarCentral();
+                    System.exit(0);
+                    break;
+                default:
+                    System.out.println("Opción inválida.");
+                    break;
+            }
+
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+    }
+
+
+
+    /**
+     * Procedimiento que marca los mensajes que aparezcan cuando está el menú en marcha como "Avisos"
+     * @param mensaje
+     */
+    private static synchronized void logAsync(String mensaje) {
+        if (menuActivo) {
+            System.out.println("\n[AVISO] " + mensaje);
+        } else {
+            System.out.println(mensaje);
+        }
+    }
+
+
+
+    /**
      * Función que muestra el estado de la WS en el monitor
      */
     private static synchronized void mostrarEstado() {
         String estado = averia ? "\u001B[31mAVERIADA\u001B[0m" : "\u001B[32mDISPONIBLE\u001B[0m"; // Pinta de colores dependiendo de si está averiada o no
+        String keyPreview = (claveSimetricaWS == null || claveSimetricaWS.isBlank())
+                ? "NO ASIGNADA"
+                : ("ACTIVA (" + claveSimetricaWS.substring(0, Math.min(6, claveSimetricaWS.length())) + "...)");
+
         System.out.println("-----------------------------------------");
         System.out.println(" WS " + idWS + " (" + ubicacion + ")");
-        System.out.println(" Central: " + (centralConectada ? "CONECTADA" : "SIN CONEXIÓN (imposible conectar con WM_Central)"));
+        System.out.println(" Registry : " + registryUrl + " | Registrada: " + (registrada ? "SÍ" : "NO"));
+        System.out.println(" Central: " + (centralConectada ? "CONECTADA" : "SIN CONEXIÓN") + " | Autenticada: " + (autenticada ? "SÍ" : "NO"));
+        System.out.println(" Clave Sim: " + keyPreview);
         System.out.println(" Engine : " + (engineConectado ? "CONECTADO" : "NO CONECTADO"));
         System.out.println(" Estado : " + estado);
         System.out.println("-----------------------------------------");
@@ -312,11 +553,10 @@ public class WM_M {
      */
     private static void iniciarMonitor() {
         try {
-            System.out.println("Iniciando el monitor...");
+            logAsync("Iniciando el monitor...");
             Thread.sleep(2000);
         } catch (InterruptedException e) {
-            System.out.println("Fallo al iniciar la aplicación");
-            System.err.println("Error: " + e.getMessage());
+            logAsync("Fallo al iniciar la aplicación: " + e.getMessage());
         }
     }
 
@@ -337,8 +577,7 @@ public class WM_M {
             return "TIMEOUT";
 
 		} catch (Exception e) {
-			System.out.println("Ha fallado la conexión con el Engine");
-            System.out.println("Error: " + e.getMessage());
+			logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
             return null;
 		}
 	}
@@ -357,8 +596,7 @@ public class WM_M {
 			flujo.writeUTF(datos);
 
 		} catch (Exception e) {
-			System.out.println("Ha fallado la conexión con el Engine");
-            System.out.println("Error: " + e.getMessage());
+			logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
 		}
 	}
     
@@ -367,8 +605,7 @@ public class WM_M {
     public static void main(String[] args) {
         // Si los argumentos son incorrectos:
         if (args.length < 5) {
-            System.out.println("Debe indicar el puerto del servidor que ofrece al engine, la IP y puerto de la central y el ID y ubicación de la WS");
-			System.out.println("$./WM_WS_M puerto_servidor ip_central puerto_central id_ws ubicacion");
+            System.out.println("Uso: $./WM_WS_M puerto_servidor ip_central puerto_central id_ws ubicacion [registry_url]");
 			System.exit(1);
         }
 
@@ -378,18 +615,25 @@ public class WM_M {
         puertoCentral = Integer.parseInt(args[2]);
         idWS = args[3];
         ubicacion = args[4];
+        registryUrl = (args.length >= 6) ? args[5] : System.getenv().getOrDefault("REGISTRY_URL", "https://localhost:8443"); // Si se especifica la URL de registro, se almacena
 
         clear();
         iniciarMonitor();
         clear();
 
+        cargarCredencialLocal();
+
         // Conexión con Central:
         HiloCentral hiloCentral = new HiloCentral();
+        hiloCentral.setDaemon(true);
         hiloCentral.start();
 
         // Conexión con el Engine:
         HiloServidorEngine hiloEngine = new HiloServidorEngine(puertoServidor);
+        hiloEngine.setDaemon(true);
         hiloEngine.start();
+
+        ejecutarBucleMenu(); // Menú
     }
 }
 
