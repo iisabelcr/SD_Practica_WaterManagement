@@ -49,9 +49,7 @@ public class DatabaseManager {
                 CREATE TABLE IF NOT EXISTS claves(
                 ws_id TEXT PRIMARY KEY,
                 clave TEXT NOT NULL,
-            AES en base64
                 fecha TEXT NOT NULL
-            se generó, en ISO
                 );
         """;
         try (Connection conn = connect();
@@ -165,12 +163,12 @@ public class DatabaseManager {
             System.err.println("[BD Error] Error al borrar: " + e.getMessage());
         }
     }
-    public static synchronized void borrarClave(Clave cla){
-        String sql="DELETE FROM claves where id=?";
+    public static synchronized void borrarClave(String wsid){
+        String sql="DELETE FROM claves where ws_id=?";
         try(
                 Connection conn = connect();
                 PreparedStatement pstmt = conn.prepareStatement(sql)){
-            pstmt.setString(1, cla.getws_id());
+            pstmt.setString(1, wsid);
             pstmt.executeUpdate();
         }catch (SQLException e){
             System.err.println("[BD Error] Error al borrar: " + e.getMessage());
@@ -260,14 +258,14 @@ public class DatabaseManager {
         return null;
     }
     public static synchronized Clave obtenerClave(String wsid){
-        String sql="SELECT clave FROM claves where wsid = ?";
+        String sql="SELECT clave FROM claves where ws_id = ?";
         try (Connection conn = connect();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
             pstmt.setString(1,wsid);
             try (ResultSet rs = pstmt.executeQuery()) {
                 if (rs.next()) {
                     return new Clave(
-                            rs.getString("clave")
+                            wsid, rs.getString("clave")
                     );
                 }
             }

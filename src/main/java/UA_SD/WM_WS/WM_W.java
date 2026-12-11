@@ -35,8 +35,13 @@ public class WM_W {
             System.out.println("Opción 3: Quitar estación");
             System.out.println("Opción 4: Cerrar WM_W");
             System.out.println("========================================");
-            opcion=sc.nextInt();
-            if(opcion>=1 && opcion <4){
+            try {
+                opcion = Integer.parseInt(sc.nextLine().trim());
+            } catch (NumberFormatException e) {
+                System.out.println("Debe ser un número");
+                continue;
+            }
+            if(opcion>=1 && opcion <=4){
                 no_valida=false;
             }
         }
@@ -45,6 +50,7 @@ public class WM_W {
     private static void verEstaciones(){
         if(mapa.isEmpty()){
             System.out.println("No existen estaciones apuntadas");
+            return;
         }
         System.out.println("ESTACION | CIUDAD ");
         mapa.forEach((clave,valor)->
@@ -131,7 +137,7 @@ public class WM_W {
             if(response.statusCode()==404){
                 System.out.println("no conoce " + ws);
             }
-            else if(response.statusCode()!=404 && response.statusCode()!=202){
+            else if(response.statusCode()!=404 && response.statusCode()!=200){
                 System.out.println("API_Central respondió " +response.statusCode());
             }
 
@@ -146,7 +152,11 @@ public class WM_W {
         }
         urlCentral=args[0];
         //Hay que poner lo de la variable de entorno pero no se como iria
-        apikEY="";
+        apikEY = System.getenv("OPENWEATHER_API_KEY");
+        if (apikEY == null || apikEY.isBlank()) {
+            System.out.println("Falta la variable de entorno OPENWEATHER_API_KEY");
+            System.exit(1);
+        }
         Scanner sc = new Scanner(System.in);
         HiloClima();
         while(true){
@@ -161,9 +171,10 @@ public class WM_W {
                     System.out.println("ID no válido");
                     continue;
                 }
+                System.out.println("Añade la ciudad");
                 String ciudad= sc.nextLine().trim();
                 if(ciudad.isEmpty()){
-                    System.out.println("ID no válido");
+                    System.out.println("Ciudad no válida");
                     continue;
                 }
                 //El put no se de donde se lo aha sacado

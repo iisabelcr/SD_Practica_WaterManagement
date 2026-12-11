@@ -1,10 +1,13 @@
 package UA_SD.MODELAJEDATOS;
 
+import java.time.Instant;
+
 public class Clave {
 
     public Clave(String id, String clave) {
         wsid=id;
         this.clave=clave;
+        this.fecha= Instant.now().toString();
     }
 
     public String getws_id() {
@@ -37,11 +40,8 @@ public class Clave {
 
     public Clave(String id,String cla,String fecha){
         wsid=id;
-        cla=clave;
+        clave=cla;
         this.fecha=fecha;
-    }
-    public Clave(String clave) {
-        this.clave=clave;
     }
 
 }

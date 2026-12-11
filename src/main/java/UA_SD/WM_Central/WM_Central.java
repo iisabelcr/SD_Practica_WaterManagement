@@ -101,8 +101,7 @@ public class WM_Central {
     }
     public void borrarclave(String id){
         claves.remove(id);
-        Clave e=new Clave(id);
-        DatabaseManager.borrarClave(e);
+        DatabaseManager.borrarClave(id);
     }
     public void quitarevocada(String id){
         if(revocadas.remove(id)){
@@ -130,7 +129,7 @@ public class WM_Central {
                 han.escribirSocket("KEY_REVOKED/" + id);
             }
             restarurado=true;
-            //Lo de la auditoria
+            Auditoria.log("CENTRAL", "local", "CLAVE_REVOCADA", "Claves de " + id + " restauradas");
         }
         return restarurado;
     }
@@ -190,7 +189,7 @@ public class WM_Central {
                     System.out.println("Opción 2: Bloquear estación=>Fuera de Servicio");
                     System.out.println("Opción 3: Activar / Desbloquear estación");
                     System.out.println("Opción 4: Ver el estado de todas las estaciones");
-                    System.out.println("Opción 5: Restaurar claves de una estación");
+                    System.out.println("Opción 5: Revocar claves de una estación");
                     System.out.println("========================================");
                     String opcion = scanner.nextLine();
 
@@ -302,7 +301,7 @@ public class WM_Central {
         return verdad;
     }
     public String claveDe(String id){
-        String cla = "";
+        String cla = null;
         if(claves.containsKey(id)){
             cla=claves.get(id);
         }
@@ -612,7 +611,7 @@ public class WM_Central {
             else if (mensaje.equalsIgnoreCase("MANUAL_REQUEST") && trama.length >= 3) {
                 String error = iniciarRiegoManual(idEstacion, trama[2], "MANUAL");
                 if (error!=null) {
-                    enviaraengine("MANUAL_DENIED/" + idEstacion + "/" + error, "central_engine");
+                    enviaraengine(idEstacion,"MANUAL_DENIED/" + idEstacion + "/" + error);
                 }
             }
             else {
@@ -837,8 +836,7 @@ public class WM_Central {
                 actualizarEstacionEnSistema(est);
                 Auditoria.log("CENTRAL", "local", "CAMBIO_ESTADO", idEstacion + ":OUT_OF_SERVICE");
                 aux=true;
-                String mensajeKafkaEngine = "BLOQUEAR/" + idEstacion;
-                enviaraengine(mensajeKafkaEngine, "central_engine");
+                enviaraengine(idEstacion,"BLOQUEAR/" + idEstacion);
                 if(regaba){
                     //Si habia algun operario regando(es decir si el estado de la esatcion era WATERING)
                     //se le manda atraves de kafka lo de fin de riego
@@ -873,7 +871,7 @@ public class WM_Central {
                 est.setOperarioId(null);
                 actualizarEstacionEnSistema(est);
                 aux=true;
-                enviaraengine("ACTIVAR/" + idEstacion, "central_engine");
+                enviaraengine(idEstacion,"ACTIVAR/" + idEstacion);
             }
         }
         return aux;
@@ -939,7 +937,8 @@ public class WM_Central {
     //Metodo nuevo
         public String autentificar(String id,String ubicacion,String credencial,String ip){
             if(!validarEnRegistry(id,credencial)){
-                Auditoria.log(id,ip,"AUTH_FAIl","Credencial no válida o WS no registrada");
+                Auditoria.log(id,ip,"AUTH_FAIL","Credencial no válida o WS no registrada");
+                return null;
             }
             String clave=generarclave();
             guardarclave(id,clave);

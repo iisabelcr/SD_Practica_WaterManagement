@@ -11,6 +11,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -24,9 +25,10 @@ public class ApiCentral {
         this.central = central;
         this.server = HttpServer.create(new InetSocketAddress(puerto), 0);
         server.createContext("/ws", ex -> proteger(ex, this::manejarWS));
-        //server.createContext("/operarios", ex -> proteger(ex, this::manejarOperarios));
+        server.createContext("/auth", ex -> proteger(ex, this::manejarAuth));
+        server.createContext("/operarios", ex -> proteger(ex, this::manejarOperarios));
         server.createContext("/riegos", ex -> proteger(ex, this::manejarRiegos));
-        //server.createContext("/eventos", ex -> proteger(ex, this::manejarEventos));
+        server.createContext("/eventos", ex -> proteger(ex, this::manejarEventos));
         server.setExecutor(Executors.newFixedThreadPool(4));
     }
 
@@ -82,7 +84,7 @@ public class ApiCentral {
     }
 
     private static void error(HttpExchange ex, int codigo, String nombrerror, String cuerpoerror) throws IOException {
-        enviar(ex, codigo, "application/json","{\"error\":"+ js(nombrerror) + ",\"mensaje\":" +js(cuerpoerror));
+        enviar(ex, codigo, "application/json","{\"error\":"+ js(nombrerror) + ",\"mensaje\":" +js(cuerpoerror)+"}");
     }
 
     private String jsonEstacion(Estacion est){
@@ -96,13 +98,13 @@ public class ApiCentral {
         }
         else{
             StringBuilder stb = new StringBuilder();
-            stb.append("{\"estado\":").append(js(cen[0])).append("{\"motivo\":").append(js(cen[1])).append(",\"temp\":").append(cen[2]).append(",\"ciudad\":").append(js(cen[3])).append("}");
-            tclima=sb.toString();
+            stb.append("{\"estado\":").append(js(cen[0])).append(",\"motivo\":").append(js(cen[1])).append(",\"temp\":").append(cen[2]).append(",\"ciudad\":").append(js(cen[3])).append("}");
+            tclima=stb.toString();
         }
         //Aun no tiene clave
         StringBuilder stb2 = new StringBuilder();
         stb2.append("{\"ws_id\":").append(js(id)).append(",\"ubicacion\":").append(js(est.getUbicacion())).append(",\"estado\":").append(js(est.getEstado())).append(",\"conectada\":")
-                .append(central.getMapeoestaciones().containsKey(id)).append(",\"tiene_clave\":").append(false).append(",\"clima\":").append(tclima).append("}");
+                .append(central.getMapeoestaciones().containsKey(id)).append(",\"tiene_clave\":").append(central.tieneClave(id)).append(",\"clima\":").append(tclima).append("}");
         return stb2.toString();
     }
 
@@ -145,11 +147,12 @@ public class ApiCentral {
             }
             return;
         }
-        else if(metodo.equalsIgnoreCase("PUT") &&partes.length==4 & partes[3].equalsIgnoreCase("clima")){
+        else if(metodo.equalsIgnoreCase("PUT") &&partes.length==4 && partes[3].equalsIgnoreCase("clima")){
             String cuerpo = new String(ex.getRequestBody().readAllBytes());
             JsonObject obj = JsonParser.parseString(cuerpo).getAsJsonObject();
             if(!obj.has("estado")){
                 error(ex,400,"FALTAN_CAMPOS", "Falta el campo estado");
+                return;
             }
             estado = obj.get("estado").getAsString();
             motivo=null;
@@ -222,22 +225,20 @@ public class ApiCentral {
         StringBuilder sb = new StringBuilder("[");
         boolean primera = true;
         for(int i=0;i<central.getaestaciones().size();i++){
-            if(!primera){
-                sb.append(",");
-            }
-            primera=false;
             if(central.getaestaciones().get(i).getEstado().equalsIgnoreCase("Watering")){
+                if(!primera){
+                    sb.append(",");
+                }
+                primera=false;
                 sb.append("{\"ws_id\":").append(js(central.getaestaciones().get(i).getId()))
-                        .append(",\fo_id\":").append(js(central.getaestaciones().get(i).getOperarioId()))
+                        .append(",\"fo_id\":").append(js(central.getaestaciones().get(i).getOperarioId()))
                         .append(",\"caudal\":").append(central.getaestaciones().get(i).getCaudalactual())
                         .append(",\"volumen\":").append(central.getaestaciones().get(i).getVolumenacum())
                         .append(",\"estado\":\"EN_CURSO\"") .append("}");
             }
-            sb.append(jsonEstacion(central.getaestaciones().get(i)));
         }
         sb.append("]");
         enviar(ex, 200, "application/json", sb.toString());
-        return;
     }
     public void manejarOperarios(HttpExchange ex) throws IOException {
         String metodo = ex.getRequestMethod();
@@ -248,20 +249,45 @@ public class ApiCentral {
         StringBuilder sb = new StringBuilder("[");
         boolean primera = true;
         for(int i=0;i<central.getaestaciones().size();i++){
+            if(central.getaestaciones().get(i).getEstado().equalsIgnoreCase("WATERING") && central.getaestaciones().get(i).getOperarioId() != null && !central.getaestaciones().get(i).getOperarioId().equalsIgnoreCase("CENTRAL") && !central.getaestaciones().get(i).getOperarioId().equalsIgnoreCase("MANUAL")){
+                if(!primera){
+                    sb.append(",");
+                }
+                primera=false;
+                sb.append("{\"fo_id\":").append(js(fo))       // ② empieza por { y con \"
+                        .append(",\"estado\":\"REGANDO\"")           // ④ REGANDO
+                        .append(",\"ws_id\":").append(js(est.getId()))   // ③ con js()
+                        .append(",\"ip\":null").append("}");
+            }
+        }
+        sb.append("]");
+        enviar(ex, 200, "application/json", sb.toString());
+    }
+    public void manejarEventos(HttpExchange ex) throws IOException {
+        String metodo = ex.getRequestMethod();
+        if(!metodo.equalsIgnoreCase("GET")){
+            error(ex,404,"RUTA_NO_ENCONTRADA","Solo GET en eventos");
+            return;
+        }
+        int limit=50;
+        Map<String, String> q=parametros(ex.getRequestURI().getRawQuery());
+        if (q.containsKey("limit")) {
+            try {
+                limit = Integer.parseInt(q.get("limit"));
+            } catch (NumberFormatException e) {
+            }
+        }
+        ArrayList<String> lineas=Auditoria.leerUltimos(limit);
+        StringBuilder sb = new StringBuilder("[");
+        boolean primera = true;
+        for(int i=0;i<lineas.size();i++){
             if(!primera){
                 sb.append(",");
             }
             primera=false;
-            if(central.getaestaciones().get(i).getEstado().equalsIgnoreCase("Watering") && central.getaestaciones().get(i).getOperarioId()!=null && central.getaestaciones().get(i).getOperarioId().equalsIgnoreCase("CENTRAL") && central.getaestaciones().get(i).getOperarioId().equalsIgnoreCase("MANUAL")){
-                sb.append(",\fo_id\":").append(js(central.getaestaciones().get(i).getOperarioId()))
-                        .append(",\"estado\":\"EN_REGANDO\"").append(",\"ws_id\":").append(central.getaestaciones().get(i).getId())
-                        .append(",\"ip\":null")
-                         .append("}");
-            }
-            sb.append(jsonEstacion(central.getaestaciones().get(i)));
+            sb.append(lineas.get(i));
         }
         sb.append("]");
         enviar(ex, 200, "application/json", sb.toString());
-        return;
     }
 }

@@ -20,13 +20,12 @@ public class Auditoria {
         Path ruta = Path.of(FICHERO);
         JsonObject nuevoJson = new JsonObject();
         nuevoJson.addProperty("fecha", Instant.now().toString());
-        nuevoJson.addProperty("origen", "Central");
+        nuevoJson.addProperty("origen", "CENTRAL");
         nuevoJson.addProperty("quien", quien );
         nuevoJson.addProperty("ip", ip);
         nuevoJson.addProperty("accion", accion);
         nuevoJson.addProperty("detalle", detalle);
-        Gson gson = new GsonBuilder().setPrettyPrinting().create();
-        String jsonTexto = gson.toJson(nuevoJson);
+        String jsonTexto = nuevoJson.toString();
         try (BufferedWriter writer = Files.newBufferedWriter(
                 ruta,
                 StandardCharsets.UTF_8,
