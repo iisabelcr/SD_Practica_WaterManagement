@@ -251,40 +251,70 @@ public class WM_Registry {
         enviarJson(exchange, 200, String.format("{\"ws_id\":\"%s\",\"baja\":true}", escaparJson(idWS)));
     }
 
+
+
+    /**
+     * Procedimiento que valida la credencial de una WS.
+     * @param exchange
+     * @param idWS
+     * @param ipCliente
+     * @throws IOException
+     */
     private static void validarCredencial(HttpExchange exchange, String idWS, String ipCliente) throws IOException {
-        String body = leerCuerpo(exchange);
-        String credencial = extraerCampoJson(body, "credencial");
+        String body = leerCuerpo(exchange); // Se lee el JSON de la petición HTTP entrante
+
+        String credencial = extraerCampoJson(body, "credencial"); // Se extrae la credencial del JSON recibido
 
         RegistroEstacion estacion = estaciones.get(idWS);
         boolean valida = (estacion != null && estacion.isActiva() && estacion.coincideCredencial(credencial));
 
         escribirLog(idWS, ipCliente, "VALIDAR_CREDENCIAL", "Resultado validacion=" + valida);
+
+        // Se genera la respuesta JSON:
         enviarJson(exchange, 200, "{\"valida\":" + valida + "}");
     }
 
+
+
+    /**
+     * Procedimiento que actualiza la ubicación de una WS activa.
+     * @param exchange
+     * @param idWS
+     * @param ipCliente
+     * @throws IOException
+     */
     private static void actualizarUbicacion(HttpExchange exchange, String idWS, String ipCliente) throws IOException {
         RegistroEstacion estacion = estaciones.get(idWS);
+
+        // Comprobamos que la estación exista y esté activa:
         if (estacion == null || !estacion.isActiva()) {
             enviarError(exchange, 404, "Estación no encontrada");
             return;
         }
 
+        // Se obtiene la credencial enviada en la cabecera HTTP:
         String credencial = obtenerCabecera(exchange.getRequestHeaders(), "X-WS-Credencial");
+
+        // Se verifica que la credencial coincida con la almacenada:
         if (!estacion.coincideCredencial(credencial)) {
             enviarError(exchange, 401, "Credencial incorrecta");
             return;
         }
 
+        // Se lee el JSON de la petición HTTP entrante:
         String body = leerCuerpo(exchange);
+
+        // Se extrae la nueva ubicación del JSON recibido:
         String nuevaUbicacion = extraerCampoJson(body, "ubicacion");
-        if (nuevaUbicacion == null || nuevaUbicacion.isBlank()) {
+        if (nuevaUbicacion == null || nuevaUbicacion.isBlank()) { // Si no existe o está vacía, error
             enviarError(exchange, 400, "Falta el campo ubicacion");
             return;
         }
 
-        estacion.setUbicacion(nuevaUbicacion.trim());
+        estacion.setUbicacion(nuevaUbicacion.trim()); // Se establece la nueva ubicación
         escribirLog(idWS, ipCliente, "ACTUALIZAR_UBICACION", "Nueva ubicación: " + estacion.getUbicacion());
 
+        // Se genera la respuesta JSON:
         String json = String.format(
                 "{\"ws_id\":\"%s\",\"ubicacion\":\"%s\",\"fecha_alta\":\"%s\"}",
                 escaparJson(estacion.getIdWS()),
@@ -294,6 +324,15 @@ public class WM_Registry {
         enviarJson(exchange, 200, json);
     }
 
+
+
+    /**
+     * Escribe una línea de log en formato JSON en el archivo de auditoría y en la consola.
+     * @param quien
+     * @param ip
+     * @param accion
+     * @param detalle
+     */
     private static void escribirLog(String quien, String ip, String accion, String detalle) {
         String fechaIso = DateTimeFormatter.ISO_INSTANT.format(Instant.now());
         String lineaJson = String.format(
@@ -305,6 +344,7 @@ public class WM_Registry {
                 escaparJson(detalle)
         );
 
+        // Se sincroniza el acceso al archivo de log para evitar problemas de concurrencia:
         synchronized (LOG_LOCK) {
             System.out.println(lineaJson);
             try {
@@ -321,28 +361,58 @@ public class WM_Registry {
         }
     }
 
+
+
+    /**
+     * Obtiene el valor de una cabecera HTTP.
+     * Ignora mayúsculas/minúsculas.
+     * @param headers
+     * @param nombre
+     * @return valor de la cabecera o null si no existe
+     */
     private static String obtenerCabecera(Headers headers, String nombre) {
-        List<String> valores = headers.get(nombre);
+        List<String> valores = headers.get(nombre); // Se obtiene la lista de valores de la cabecera
+
+        // Si no hay valores, se busca ignorando mayúsculas/minúsculas:
         if (valores == null || valores.isEmpty()) {
             for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
                 if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(nombre) && !entry.getValue().isEmpty()) {
                     return entry.getValue().get(0);
                 }
             }
+
             return null;
         }
+
         return valores.get(0);
     }
 
+
+
+    /**
+     * Obtiene la IP del cliente desde la cabecera X-Forwarded-For o desde la conexión directa.
+     * @param exchange
+     * @return
+     */
     private static String obtenerIpCliente(HttpExchange exchange) {
-        String forwarded = obtenerCabecera(exchange.getRequestHeaders(), "X-Forwarded-For");
+        String forwarded = obtenerCabecera(exchange.getRequestHeaders(), "X-Forwarded-For"); // Obtenemos la cabecera
+
+        // Si existe, se toma la primera IP de la lista:
         if (forwarded != null && !forwarded.isBlank()) {
             return forwarded.split(",")[0].trim();
         }
-        InetSocketAddress remote = exchange.getRemoteAddress();
+
+        InetSocketAddress remote = exchange.getRemoteAddress(); // Obtenemos la dirección del cliente
         return (remote != null && remote.getAddress() != null) ? remote.getAddress().getHostAddress() : "desconocida";
     }
 
+
+
+    /**
+     * Obtiene la IP del cliente de manera segura, manejando excepciones.
+     * @param exchange
+     * @return IP del cliente o "desconocida" si ocurre un error
+     */
     private static String ipClienteSeguro(HttpExchange exchange) {
         try {
             return obtenerIpCliente(exchange);
@@ -351,19 +421,45 @@ public class WM_Registry {
         }
     }
 
+
+
+    /**
+     * Lee el cuerpo de la petición HTTP y lo devuelve como String.
+     * @param exchange
+     * @return cuerpo de la petición
+     * @throws IOException
+     */
     private static String leerCuerpo(HttpExchange exchange) throws IOException {
         try (InputStream is = exchange.getRequestBody()) {
             return new String(is.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
+
+
+    /**
+     * Extrae el valor de un campo específico del JSON.
+     * @param json
+     * @param campo
+     * @return valor del campo o null si no existe
+     */
     private static String extraerCampoJson(String json, String campo) {
         if (json == null) return null;
+
         Pattern p = Pattern.compile("\"" + Pattern.quote(campo) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
         Matcher m = p.matcher(json);
+
         return m.find() ? m.group(1).replace("\\\"", "\"").replace("\\\\", "\\") : null;
     }
 
+
+
+    /**
+     * Escapa caracteres especiales en un String para que sea válido en JSON.
+     * Esto se hace para garantizar que el JSON sea válido y seguro.
+     * @param s
+     * @return String escapado
+     */
     private static String escaparJson(String s) {
         if (s == null) return "";
         return s.replace("\\", "\\\\")
@@ -372,22 +468,51 @@ public class WM_Registry {
                 .replace("\r", "\\r");
     }
 
+
+
+    /**
+     * Envía una respuesta JSON al cliente con el código HTTP especificado.
+     * @param exchange
+     * @param codigo
+     * @param json
+     * @throws IOException
+     */
     private static void enviarJson(HttpExchange exchange, int codigo, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        Headers headers = exchange.getResponseHeaders();
-        headers.set("Content-Type", "application/json; charset=UTF-8");
-        exchange.sendResponseHeaders(codigo, bytes.length);
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8); // Se codifica en bytes
+        Headers headers = exchange.getResponseHeaders(); // Se obtienen las cabeceras de la respuesta
+
+        headers.set("Content-Type", "application/json; charset=UTF-8"); // Se establece el tipo de contenido
+        exchange.sendResponseHeaders(codigo, bytes.length); // Se envía la información
+        
+        // Se escribe el cuerpo de la respuesta en el OutputStream:
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
         }
     }
 
+
+
+    /**
+     * Envía un mensaje de error JSON al cliente.
+     * @param exchange
+     * @param codigo
+     * @param mensaje
+     * @throws IOException
+     */
     private static void enviarError(HttpExchange exchange, int codigo, String mensaje) throws IOException {
         String json = String.format("{\"error\":\"%s\",\"codigo\":%d}", escaparJson(mensaje), codigo);
         enviarJson(exchange, codigo, json);
     }
 
+
+
+    /**
+     * Programa principal.
+     * @param args
+     * @throws Exception
+     */
     public static void main(String[] args) throws Exception {
+        // Manejo de los argumentos:
         int puerto = Integer.parseInt(System.getenv().getOrDefault("PORT", args.length > 0 ? args[0] : "8443"));
         String keystorePath = System.getenv().getOrDefault("TLS_KEYSTORE_PATH", args.length > 1 ? args[1] : "");
         String keystorePass = System.getenv().getOrDefault("TLS_KEYSTORE_PASS", args.length > 2 ? args[2] : "");
