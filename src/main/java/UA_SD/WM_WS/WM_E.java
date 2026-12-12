@@ -10,6 +10,8 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
+import UA_SD.WM_Central.Cifrado;
+
 import java.io.*;
 import java.net.*;
 import java.time.Duration;
@@ -33,6 +35,7 @@ public class WM_E {
     static volatile HiloRiego riegoActual = null; // Indica si hay un riego en curso o no (null si no lo hay)
     static volatile boolean monitorConectado = false; // Determina que el monitor sigue conectado al engine
     static volatile boolean centralConectada = true;
+    static volatile String claveSimetricaWS = null; // Clave simétrica Base64 entregada por Monitor
     static String idWS;
     static KafkaProducer<String, String> productor;
     static final BlockingQueue<String> eventos = new LinkedBlockingQueue<>(); // Cola de eventos (para que no se superpongan los mensajes)
@@ -72,8 +75,19 @@ public class WM_E {
                                 System.out.println("El monitor se ha caido, deteniendo el riego...");
                                 detenerRiego();
                             }
-
                             break;
+                        }
+
+                        respuesta = respuesta.trim();
+
+                        if (respuesta.startsWith("KEY|")) {
+                            String nuevaClave = respuesta.substring(4).trim();
+                            if (!nuevaClave.isBlank()) {
+                                claveSimetricaWS = nuevaClave;
+                                bloqueada = false; // Se desbloquea la estación si estaba bloqueada por falta de clave
+                                System.out.println("Clave simétrica recibida desde el Monitor. Estación desbloqueada.");
+                            }
+                            continue;
                         }
 
                         boolean centralAhora = !respuesta.endsWith("CENTRAL_KO");
@@ -137,7 +151,6 @@ public class WM_E {
                 }
 
                 transcurridos++; // Segundos que va durando el riego
-
                 double caudal = 8 + Math.random() * 4; // Caudal simulado: 8-12 L/min
                 volumen += caudal / 60.0;
 
@@ -229,6 +242,7 @@ public class WM_E {
             if (averia) motivo = "La estación está averiada";
             else if (!monitorConectado) motivo = "El monitor no está conectado";
             else if (bloqueada) motivo = "La estación está fuera de servicio";
+            else if (claveSimetricaWS == null || claveSimetricaWS.isBlank()) motivo = "Sin clave simétrica activa";
             else if (riegoActual != null) motivo = "La estación ya está regando";
         }
 
@@ -263,11 +277,27 @@ public class WM_E {
 
 
     /**
-     * Se encarga de producir el envío de información (cualquier mensaje) a Central
+     * Cifra (si hay clave simétrica) y envía un mensaje a Central por Kafka usando idWS como key.
      * @param mensaje
      */
     private static void enviarCentral(String mensaje) {
-        productor.send(new ProducerRecord<>(TOPIC_PRODUCTOR, idWS, mensaje), (metadata, e) -> {
+        String claveActual = claveSimetricaWS; // Se guarda la clave actual para que no cambie mientras se envía el mensaje
+        String payloadEnviar;
+
+        if (claveActual != null && !claveActual.isBlank()) {
+            try {
+                payloadEnviar = Cifrado.encrypt(mensaje, claveActual);
+            } catch (Exception e) {
+                System.err.println("Error al cifrar el mensaje para Central: " + e.getMessage());
+                return;
+            }
+
+        } else {
+            System.err.println("No se puede enviar el mensaje cifrado a Central: no hay clave simétrica activa");
+            return;
+        }
+        
+        productor.send(new ProducerRecord<>(TOPIC_PRODUCTOR, idWS, payloadEnviar), (metadata, e) -> {
             if (e != null) {
                 System.err.println("No se pudo enviar a Central el mensaje: " + mensaje);
             }
@@ -311,7 +341,38 @@ public class WM_E {
 
                 // Procesamos cada mensaje:
                 for (ConsumerRecord<String, String> registro : registros) {
-                    String[] info = registro.value().split("/");
+                    // Miramos la key del mensaje de Kafka (cifrado):
+                    String keyMensaje = registro.key();
+                    if (keyMensaje == null || !keyMensaje.equalsIgnoreCase(idWS)) continue; // Si el mensaje no es para esta WS, se descarta
+
+                    String rawValue = registro.value();
+                    if (rawValue == null) continue;
+
+                    // Se comprueba, antes de descifrar, si Central ha notificado la clave simétrica como inválida:
+                    if ("KEY_INVALID".equals(rawValue.trim())) {
+                        claveSimetricaWS = null;
+                        bloqueada = true;
+                        detenerRiego();
+                        System.out.println("¡ALERTA! Central ha notificado KEY_INVALID para " + idWS + ". Estación bloqueada.");
+                        continue;
+                    }
+
+                    // Se descifra el mensaje utilizando la clave simétrica actual:
+                    String claveActual = claveSimetricaWS;
+                    if (claveActual == null || claveActual.isBlank()) {
+                        System.out.println("Mensaje recibido para " + idWS + " pero no hay clave simétrica activa.");
+                        continue;
+                    }
+
+                    String textoClaro;
+                    try {
+                        textoClaro = Cifrado.decrypt(rawValue.trim(), claveActual);
+                    } catch (Exception e) {
+                        System.err.println("Error al descifrar el mensaje de Central: " + e.getMessage());
+                        continue;
+                    }
+
+                    String[] info = textoClaro.split("/");
                     String operacion = info[0];
 
                     int posicion = operacion.equals("WATERING_REQUEST_ANSWER") ? 2 : 1; // Dependiendo de la operacion, el idWS se encontrará en una posición u otra
