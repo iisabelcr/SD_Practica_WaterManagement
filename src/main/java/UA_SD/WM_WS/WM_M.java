@@ -12,6 +12,9 @@ import java.util.Scanner;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+
 public class WM_M {
     // Atributos de la WS (compartidos por todos los hilos):
     private static String idWS;
@@ -21,6 +24,7 @@ public class WM_M {
     private static String registryUrl; // URL de registro (HTTPS)
 
     // Estados de avería, seguridad y conexión:
+    private static volatile Socket socketEngineActual = null;
     private static volatile String credencialWS = null;
     private static volatile String claveSimetricaWS = null; // Clave única entregada por WM_Central para el Engine
     private static volatile boolean registrada = false;
@@ -37,7 +41,7 @@ public class WM_M {
     // Control de consola para que no aparezcan mensajes mientras está activo el menú
     private static volatile boolean menuActivo = false;
 
-    //Tramas para la comuncicación del monitor con Central, una vez se haya autenticado:
+    // Tramas para la comuncicación del monitor con Central, una vez se haya autenticado:
     private static String tramaAutenticacion() { return "AUTH|" + idWS + "|" + (credencialWS != null ? credencialWS : ""); }
     private static String tramaAveria() { return "LEAK|" + idWS; }
     private static String tramaRecuperacion() { return "LEAK_RESOLVED|" + idWS; }
@@ -61,7 +65,11 @@ public class WM_M {
 
                 while (true) {
                     Socket socketEngine = servidor.accept(); // El Monitor espera indefinidamente hasta que se conecte el Engine
-                    engineConectado = true;
+                    synchronized (WM_M.class) {
+                        socketEngineActual = socketEngine; // Guardamos el socket del Engine
+                        engineConectado = true;
+                    }
+                    
                     logAsync("Conexión establecida con el Engine.");
 
                     // Si ya tenemos clave simétrica de Central, se la pasamos al Engine al conectar:
@@ -77,7 +85,13 @@ public class WM_M {
                         socketEngine.close();
                     } catch (IOException e) { }
 
-                    engineConectado = false;
+                    synchronized (WM_M.class) {
+                        if (socketEngineActual == socketEngine) {
+                            socketEngineActual = null;
+                        }
+                        engineConectado = false;
+                    }
+
                     mostrarEstado();
                     logAsync("Engine desconectado. Esperando nueva conexión...");
                 }
@@ -204,14 +218,17 @@ public class WM_M {
 
     /**
      * Conecta con Central y envía la credencial obtenida a través de Registry.
-     * FALTA: Cambiar Socket por SSLSocketFactory para canal TLS con WM_Central y cifrar/descifrar tramas.
+     * Utiliza un socket seguro con TLS para la comunicación.
      * @return booleano que indica el éxito de la conexión
      */
     private static boolean conectarYAutenticarCentral() {
-        Socket socket = null;
+        SSLSocket socket = null;
         try {
-            socket = new Socket();
+            // Se crea un socket seguro con TLS para la comunicación con Central:
+            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            socket = (SSLSocket)factory.createSocket();
             socket.connect(new InetSocketAddress(ipCentral, puertoCentral), 5000);
+            socket.startHandshake();
 
             // Se crean los canales y se guardan. De esta forma es más fácil enviar y leer mensajes
             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
@@ -221,7 +238,7 @@ public class WM_M {
 
             socket.setSoTimeout(5000); // Tiempo máximo para la respuesta del registro
             String respuesta = in.readLine();
-            socket.setSoTimeout(0); // Después, espera sin límite
+            socket.setSoTimeout(0); // Tras autenticarse, se quita el timeout
 
             if (respuesta == null) {
                 throw new IOException("Central cerró la conexión durante la autenticación");
@@ -233,6 +250,10 @@ public class WM_M {
                 String[] partes = respuesta.split("\\|", 2);
                 String nuevaClave = (partes.length == 2) ? partes[1].trim() : ""; // Guardamos la clave
 
+                boolean enviarEngine;
+                Socket destinoEngine;
+
+                SSLSocket engineActual;
                 synchronized (WM_M.class) {
                     socketCentral = socket;
                     entradaCentral = in;
@@ -244,23 +265,45 @@ public class WM_M {
                     if (!nuevaClave.isEmpty()) {
                         claveSimetricaWS = nuevaClave;
                     }
+                    
+                    // Si todo es correcto, se envía la clave al Engine conectado:
+                    enviarEngine = engineConectado
+                        && socketEngineActual != null
+                        && !socketEngineActual.isClosed()
+                        && claveSimetricaWS != null
+                        && !claveSimetricaWS.isBlank();
+
+                    destinoEngine = socketEngineActual;
                 }
 
                 logAsync("Autenticación correcta en Central. Clave simétrica actualizada.");
-                // FALTA: Pasar claveSimetricaWS al Engine activo si ya está conectado.
+                
+                // Si el Engine está conectado, se le envía la clave simétrica:
+                if (enviarEngine) {
+                    enviarClaveAEngine(destinoEngine, claveSimetricaWS);
+                    logAsync("Clave simétrica enviada al Engine conectado.");
+                }
+
                 mostrarEstado();
                 return true;
+                
             } else {
-                autenticada = false;
-                claveSimetricaWS = null;
-
+                synchronized (WM_M.class) {
+                    autenticada = false;
+                    claveSimetricaWS = null;
+                }
+                
                 logAsync("Central ha denegado la autenticación (" + respuesta + "). Revisa registro/credencial.");
                 socket.close();
                 return false;
             }
 
         } catch (Exception e) {
-            autenticada = false;
+            synchronized (WM_M.class) {
+                autenticada = false;
+                centralConectada = false;
+            }
+
             logAsync("No se ha podido conectar/autenticar con Central: " + e.getMessage());
 
             try {
