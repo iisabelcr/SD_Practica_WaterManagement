@@ -517,11 +517,15 @@ public class WM_Registry {
         String keystorePath = System.getenv().getOrDefault("TLS_KEYSTORE_PATH", args.length > 1 ? args[1] : "");
         String keystorePass = System.getenv().getOrDefault("TLS_KEYSTORE_PASS", args.length > 2 ? args[2] : "");
 
-        HttpServer server;
+        HttpServer server; // Se declara el servidor HTTP
+
+        // Si se proporciona un keystore, se inicia en HTTPS. En caso contrario, en HTTP:
         if (keystorePath != null && !keystorePath.isBlank()) {
-            SSLContext sslContext = crearSslContext(keystorePath, keystorePass.toCharArray());
+            SSLContext sslContext = crearSslContext(keystorePath, keystorePass.toCharArray()); // Se crea el contexto SSL para el cifrado y autenticación
+
             HttpsServer httpsServer = HttpsServer.create(new InetSocketAddress(puerto), 0);
-            httpsServer.setHttpsConfigurator(new HttpsConfigurator(sslContext));
+
+            httpsServer.setHttpsConfigurator(new HttpsConfigurator(sslContext)); // Se configura el servidor HTTPS
             server = httpsServer;
             System.out.println("WM_Registry iniciado en HTTPS en el puerto " + puerto);
         } else {
@@ -529,6 +533,7 @@ public class WM_Registry {
             System.out.println("WM_Registry iniciado en HTTP (modo local de prueba) en el puerto " + puerto);
         }
 
+        // Se crea el contexto para manejar las peticiones en la ruta /ws:
         server.createContext("/ws", WM_Registry::manejarWs);
         server.setExecutor(null);
         server.start();
