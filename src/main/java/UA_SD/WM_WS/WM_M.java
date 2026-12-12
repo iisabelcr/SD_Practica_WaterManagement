@@ -411,10 +411,52 @@ public class WM_M {
             return;
         }
 
-        logAsync("Solicitando baja de " + idWS + " en " + registryUrl + " ...");
-        // FALTA: Hacer DELETE a {registryUrl}/ws/{idWS} con cabecera X-WS-Credencial.
-        // Si responde 200, borrar credencial local y poner registrada = false y autenticada = false.
-        logAsync("[FALTA]");
+        // Por si la URL de registro no está configurada:
+        if (registryUrl == null || registryUrl.isBlank()) {
+            logAsync("Error: REGISTRY_URL no está configurada.");
+            return;
+        }
+
+        String baseUrl = registryUrl.endsWith("/") ? registryUrl.substring(0, registryUrl.length() - 1) : registryUrl; // Se le quita la barra final si la hay
+        String endpoint = baseUrl + "/ws/" + idWS; // Endpoint de baja
+
+        logAsync("Solicitando baja de " + idWS + " en " + endpoint + " ...");
+
+        try {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(); // Cliente HTTP con timeout de 5 segundos
+
+            // Construimos la petición DELETE con la credencial en el header
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("X-WS-Credencial", credencialWS.trim())
+                    .DELETE()
+                    .build();
+
+            // Obtenemos la respuesta tras enviar la petición
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int status = response.statusCode(); // Obtenemos el código de estado de la respuesta
+            
+            String body = response.body() != null ? response.body() : ""; // Obtenemos el cuerpo de la respuesta
+
+            if (status == 200) { // 200: se ha dado de baja correctamente
+                guardarCredencialLocal(null); // Borramos la credencial localmente
+                logAsync("WS dada de baja correctamente en Registry. Credencial eliminada.");
+                mostrarEstado();
+
+            } else if (status == 404) { // 404: la WS no estaba registrada
+                logAsync(idWS + " no estaba registrada en Registry o ya estaba dada de baja. Código: " + status + ".");
+
+            } else if (status == 401) { // 401: credencial inválida
+                logAsync("Credencial inválida al dar de baja en Registry. Código: " + status + ". Respuesta: " + body);
+            
+            } else {
+                logAsync("Error inesperado al dar de baja en Registry. Código: " + status + ". Respuesta: " + body);
+            }
+
+        } catch (Exception e) {
+            logAsync("Fallo de comunicación con Registry: " + e.getMessage());
+        }
     }
 
 
