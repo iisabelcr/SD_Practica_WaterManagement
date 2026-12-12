@@ -2,9 +2,15 @@ package UA_SD.WM_WS;
 
 import java.io.*;
 import java.net.*;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.time.Duration;
 import java.util.Scanner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class WM_M {
     // Atributos de la WS (compartidos por todos los hilos):
@@ -336,11 +342,61 @@ public class WM_M {
      * Registra la WS solicitando el alta en Registry.
      */
     private static void registrarEnRegistry() {
+        // Si la URL de registro no está configurada, no se puede registrar la WS:
+        if (registryUrl == null || registryUrl.isBlank()) {
+            logAsync("Error: REGISTRY_URL no está configurada.");
+            return;
+        }
+
+        String baseUrl = registryUrl.endsWith("/") ? registryUrl.substring(0, registryUrl.length() - 1) : registryUrl; // Se le quita la barra final si la hay
+        String endpoint = baseUrl + "/ws"; // Endpoint de registro
+
+        String json = String.format("{\"ws_id\":\"%s\",\"ubicacion\":\"%s\"}", escaparJson(idWS), escaparJson(ubicacion)); // Construimos el JSON de la petición
+
         logAsync("Solicitando alta de " + idWS + " (" + ubicacion + ") en " + registryUrl + " ...");
-        // FALTA: Hacer POST a {registryUrl}/ws con {"ws_id": idWS, "ubicacion": ubicacion} sobre HTTPS/TLS.
-        // Simulación temporal hasta conectar el cliente REST real:
-        // Si la respuesta es 201, guardar credencial y registrada = true.
-        logAsync("[FALTA]");
+        
+        try {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(); // Cliente HTTP con timeout de 5 segundos
+
+            // Construimos la petición POST con el JSON
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json; charset=UTF-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+
+            // Obtenemos la respuesta tras enviar la petición
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int status = response.statusCode(); // Obtenemos el código de estado de la respuesta
+            
+            String body = response.body() != null ? response.body() : ""; // Obtenemos el cuerpo de la respuesta
+
+            if (status == 201) { // 201: se ha registrado correctamente
+                String credencial = extraerCampoJson(body, "credencial"); // Se obtiene la credencial
+                
+                if (credencial == null || credencial.isBlank()) {
+                    logAsync("Alta recibida pero sin campo 'credencial' en la respuesta: " + body + ". Código: " + status + ".");
+                    return;
+                }
+
+                guardarCredencialLocal(credencial.trim()); // Guardamos la credencial localmente
+                logAsync("WS registrada correctamente en Registry. Credencial guardada.");
+                mostrarEstado();
+
+            } else if (status == 409) { // 409: la WS ya estaba registrada
+                logAsync(idWS + " ya estaba registrada en Registry. Código: " + status + ".");
+
+            } else if (status == 400) { // 400: error en la petición
+                logAsync("Error al registrar en Registry. Código: " + status + ". Respuesta: " + body);
+            
+            } else {
+                logAsync("Error inesperado al registrar en Registry. Código: " + status + ". Respuesta: " + body);
+            }
+
+        } catch (Exception e) {
+            logAsync("Fallo de comunicación con Registry: " + e.getMessage());
+        }
     }
 
 
@@ -434,6 +490,39 @@ public class WM_M {
         // FALTA: Acordar el formato de mensaje Monitor -> Engine para entregar la clave simétrica
         // (por ejemplo: "KEY|" + clave) y cifrar/descifrar mensajes Engine <-> Central con AES-GCM.
         escribirSocket(socketEngine, "KEY|" + clave);
+    }
+
+
+
+    /**
+     * Escapa caracteres especiales en un String para que sea válido en JSON.
+     * Esto se hace para garantizar que el JSON sea válido y seguro.
+     * @param s
+     * @return String escapado
+     */
+    private static String escaparJson(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r");
+    }
+
+
+
+    /**
+     * Extrae el valor de un campo específico del JSON.
+     * @param json
+     * @param campo
+     * @return valor del campo o null si no existe
+     */
+    private static String extraerCampoJson(String json, String campo) {
+        if (json == null) return null;
+
+        Pattern p = Pattern.compile("\"" + Pattern.quote(campo) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+        Matcher m = p.matcher(json);
+
+        return m.find() ? m.group(1).replace("\\\"", "\"").replace("\\\\", "\\") : null;
     }
 
 
