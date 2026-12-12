@@ -29,12 +29,14 @@ public class WM_E {
     private static final String TOPIC_PRODUCTOR = "engine_central";
     private static final String TOPIC_CONSUMIDOR = "central_engine";
 
-    // Estados de la WS
+    // Estados de la WS:
     static volatile boolean averia = false; // Avería provocada desde el menú
     static volatile boolean bloqueada = false; // Fuera de servicio por orden de Central
     static volatile HiloRiego riegoActual = null; // Indica si hay un riego en curso o no (null si no lo hay)
     static volatile boolean monitorConectado = false; // Determina que el monitor sigue conectado al engine
     static volatile boolean centralConectada = true;
+    
+    // Atributos de de conexión con Central:
     static volatile String claveSimetricaWS = null; // Clave simétrica Base64 entregada por Monitor
     static String idWS;
     static KafkaProducer<String, String> productor;
