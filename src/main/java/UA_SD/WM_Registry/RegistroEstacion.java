@@ -89,11 +89,17 @@ public class RegistroEstacion {
         }
     }
 
-    // Algunos getters, setters y funciones simples necesarias:
+    // Función para reconstruir un objeto RegistroEstacion a partir de los datos obtenidos en la BD:
+    public static RegistroEstacion reconstruir(String wsId, String ubicacion, String fechaAlta, String credencialHash, boolean activa) {
+        return new RegistroEstacion(wsId, ubicacion, fechaAlta, credencialHash, activa);
+    }
+
+    // Algunos getters, setters y funciones simples necesarias para la BD:
     public String getIdWS() { return idWS; }
     public String getUbicacion() { return ubicacion; }
     public void setUbicacion(String ubicacion) { this.ubicacion = ubicacion; }
     public String getFechaAlta() { return fechaAlta; }
+    public String getCredencialHash() { return credencialHash; }
     public boolean isActiva() { return activa; }
     public void setActiva(boolean activa) { this.activa = activa; }
 
