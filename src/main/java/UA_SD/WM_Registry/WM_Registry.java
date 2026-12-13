@@ -152,6 +152,7 @@ public class WM_Registry {
 
         RegistroEstacion.ResultadoCreacion resultado = RegistroEstacion.crearNueva(idWS, ubicacion);
         estaciones.put(idWS, resultado.estacion()); // Almacenamos la estación en el map
+        DatabaseRegistry.guardarEstacion(resultado.estacion(), resultado.estacion().getCredencialHash()); // Se guarda la estación en la BD
 
         escribirLog(idWS, ipCliente, "ALTA", "Ubicación: " + ubicacion);
 
@@ -245,6 +246,7 @@ public class WM_Registry {
         }
 
         estacion.setActiva(false);
+        DatabaseRegistry.marcarBaja(idWS); // Se marca la estación como dada de baja en la BD
         escribirLog(idWS, ipCliente, "BAJA", "Baja tramitada correctamente");
 
         // Se genera la respuesta JSON:
@@ -516,6 +518,14 @@ public class WM_Registry {
         int puerto = Integer.parseInt(System.getenv().getOrDefault("PORT", args.length > 0 ? args[0] : "8443"));
         String keystorePath = System.getenv().getOrDefault("TLS_KEYSTORE_PATH", args.length > 1 ? args[1] : "");
         String keystorePass = System.getenv().getOrDefault("TLS_KEYSTORE_PASS", args.length > 2 ? args[2] : "");
+
+        DatabaseRegistry.initDatabase(); // Se inicializa la base de datos SQLite
+
+        // Se obtienen los registros desde la BD. De esta forma, se conocerán las estaciones previas a un reinicio:
+        List<RegistroEstacion> registros = DatabaseRegistry.listarEstaciones();
+        for (RegistroEstacion reg : registros) {
+            estaciones.put(reg.getIdWS(), reg); // Se cargan en el map de estaciones
+        }
 
         HttpServer server; // Se declara el servidor HTTP
 

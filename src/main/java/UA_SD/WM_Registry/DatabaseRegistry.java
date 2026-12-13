@@ -15,7 +15,7 @@ import java.sql.SQLException;
  */
 public class DatabaseRegistry {
     // Ruta de la base de datos en SQLite. Si no existe, SQLite la crea automáticamente al intentar conectarse:
-    private static final String DB_URL = "jdbc:sqlite:" + System.getenv().getOrDefault("DB_PATH", "wm_registry.db");
+    private static final String DB_URL = "jdbc:sqlite:" + System.getenv().getOrDefault("REGISTRY_DB_PATH", "wm_registry.db");
 
     /**
      * Establece una conexión con la base de datos SQLite.
