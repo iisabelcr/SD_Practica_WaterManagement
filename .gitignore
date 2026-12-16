@@ -52,3 +52,4 @@ target/classes/UA_SD/ClientHandler.class
 auditoria.log
 .env
 .env.local
+keystore.p12
