@@ -3,6 +3,8 @@ package UA_SD.WM_Registry;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -15,7 +17,8 @@ import java.sql.SQLException;
  */
 public class DatabaseRegistry {
     // Ruta de la base de datos en SQLite. Si no existe, SQLite la crea automáticamente al intentar conectarse:
-    private static final String DB_URL = "jdbc:sqlite:" + System.getenv().getOrDefault("REGISTRY_DB_PATH", "wm_registry.db");
+    private static final String DB_PATH = System.getenv().getOrDefault("REGISTRY_DB_PATH", "/data/wm_registry.db");
+    private static final String DB_URL = "jdbc:sqlite:" + DB_PATH;
 
     /**
      * Establece una conexión con la base de datos SQLite.
@@ -23,6 +26,16 @@ public class DatabaseRegistry {
      * @throws SQLException Si ocurre un error al intentar conectarse a la base de datos.
      */
     public static Connection connect() throws SQLException {
+        try {
+            Path parent = Path.of(DB_PATH).getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+
+        } catch (Exception e) {
+            System.err.println("[BD Registry] No se pudo crear el directorio de la BD: " + e.getMessage());
+        }
+        
         return DriverManager.getConnection(DB_URL);
     }
 
