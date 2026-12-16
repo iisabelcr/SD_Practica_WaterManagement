@@ -396,11 +396,13 @@ public class WM_Central {
             } catch (IOException e) {
                 System.err.println("No se pudo iniciar Api central: " + e.getMessage());
             }
+            /*
             try {
                 new WebPanel(central, WebPanel.puertoPorDefecto()).iniciar();
             } catch (IOException e) {
                 System.err.println("No se pudo iniciar el panel web: " + e.getMessage());
             }
+            */
             try(ServerSocket servidorsocket = new ServerSocket(Integer.parseInt(puerto))){
                 for(;;) {
                     Socket skCliente = servidorsocket.accept();
