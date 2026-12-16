@@ -117,7 +117,7 @@ public class DatabaseRegistry {
      */
     public static synchronized List<RegistroEstacion> listarEstaciones() {
         List<RegistroEstacion> lista = new ArrayList<>(); // Se construye la lista que almacenará los registros
-        String sql = "SELECT ws_id, ubicacion, fecha_alta, credencial_hash, activa FROM estaciones_registro";
+        String sql = "SELECT ws_id, ubicacion, fecha_alta, credencial_hash, activa FROM registros";
 
         // Se intenta establecer la conexión y ejecutar la sentencia SQL para obtener todas las estaciones de la base de datos:
         try (Connection conn = connect(); Statement stmt = conn.createStatement(); ResultSet rs = stmt.executeQuery(sql)) {
@@ -144,7 +144,7 @@ public class DatabaseRegistry {
      * @param wsId
      */
     public static synchronized void marcarBaja(String wsId) {
-        String sql = "UPDATE estaciones_registro SET activa = 0 WHERE ws_id = ?";
+        String sql = "UPDATE registros SET activa = 0 WHERE ws_id = ?";
 
         // Se intenta establecer la conexión y ejecutar la sentencia SQL para marcar la estación como inactiva:
         try (Connection conn = connect(); PreparedStatement pstmt = conn.prepareStatement(sql)) {
