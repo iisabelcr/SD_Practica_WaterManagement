@@ -1,0 +1,12 @@
+{
+  "name": "wm-front",
+  "version": "1.0.0",
+  "description": "Front web de monitorización para WaterManagement (Release 2)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

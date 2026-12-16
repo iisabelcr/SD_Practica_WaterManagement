@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WaterManagement · Monitorización Central</title>
+  <style>
+    :root {
+      --bg: #0b1a22;
+      --panel: #10242e;
+      --line: #1d3a47;
+      --txt: #d6e6ec;
+      --mut: #7794a0;
+      --ok: #2fbf71;
+      --warn: #f5a524;
+      --bad: #e5484d;
+      --off: #8a949a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--txt);
+      font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    header {
+      padding: 14px 22px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      background: #0d2029;
+    }
+    h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    h1 span { color: var(--mut); font-weight: 400; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; color: var(--mut); }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--txt);
+    }
+    .pill.ok { border-color: rgba(47, 191, 113, .45); color: var(--ok); }
+    .pill.bad { border-color: rgba(229, 72, 77, .5); color: #ff8a8d; }
+    main {
+      padding: 18px 22px;
+      display: grid;
+      grid-template-columns: minmax(0, 2.2fr) minmax(300px, 1fr);
+      gap: 16px;
+    }
+    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .card h2 {
+      margin: 0;
+      padding: 10px 14px;
+      font-size: 12px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--mut);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 9px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid #153039; }
+    th { font-size: 12px; color: var(--mut); font-weight: 500; }
+    td.num { font-variant-numeric: tabular-nums; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #06130c;
+      background: var(--off);
+    }
+    .badge.ok { background: var(--ok); }
+    .badge.warn { background: var(--warn); }
+    .badge.bad { background: var(--bad); color: #fff; }
+    .alert-box {
+      margin: 12px 22px 0;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: rgba(245, 165, 36, .12);
+      border: 1px solid rgba(245, 165, 36, .45);
+      color: #ffd07a;
+      font-size: 13px;
+    }
+    .err-box {
+      margin: 12px 22px 0;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: rgba(229, 72, 77, .14);
+      border: 1px solid rgba(229, 72, 77, .45);
+      color: #ff9fa2;
+      font-size: 13px;
+    }
+    .log {
+      max-height: 360px;
+      overflow-y: auto;
+      padding: 10px 14px;
+      font: 12px/1.55 ui-monospace, Consolas, monospace;
+    }
+    .log-item { padding: 5px 0; border-bottom: 1px solid #153039; }
+    .log-item:last-child { border-bottom: none; }
+    .muted { color: var(--mut); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>WaterManagement <span>· Panel Central (R2)</span></h1>
+    </div>
+    <div class="meta">
+      <span class="pill" id="apiTarget">API: cargando...</span>
+      <span class="pill" id="connStatus">Conectando...</span>
+      <span id="lastUpdate">—</span>
+    </div>
+  </header>
+
+  <div id="globalAlerts"></div>
+
+  <main>
+    <div class="stack">
+      <section class="card">
+        <h2>Estaciones de riego (WS) <span id="wsCount" class="muted">0</span></h2>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>WS ID</th>
+                <th>Ubicación</th>
+                <th>Estado</th>
+                <th>Conexión / Clave</th>
+                <th>Clima (WM_W)</th>
+              </tr>
+            </thead>
+            <tbody id="wsBody">
+              <tr><td colspan="5" class="muted">Cargando estaciones...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Riegos en curso <span id="riegosCount" class="muted">0</span></h2>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>WS ID</th>
+                <th>Operario</th>
+                <th>Caudal (L/min)</th>
+                <th>Volumen (L)</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="riegosBody">
+              <tr><td colspan="5" class="muted">Sin riegos activos</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <h2>Operarios (FO) <span id="opsCount" class="muted">0</span></h2>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Operario</th>
+                <th>WS ID</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="opsBody">
+              <tr><td colspan="3" class="muted">Sin operarios activos</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Eventos, alertas y auditoría <span id="evCount" class="muted">0</span></h2>
+        <div class="log" id="evLog"><div class="muted">Sin eventos registrados</div></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    function esc(v) {
+      return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+      });
+    }
+
+    function badgeClass(val) {
+      const k = String(val || "").toUpperCase();
+      if (["AVAILABLE", "WATERING", "REGANDO", "CONECTADO", "OK", "EN_CURSO"].includes(k)) return "ok";
+      if (["OUT_OF_SERVICE", "ALERTA", "FUERA DE SERVICIO"].includes(k)) return "warn";
+      if (["LEAK", "ERROR", "AUTH_FAIL", "DECRYPT_FAIL", "CLAVE_REVOCADA", "FUGA"].includes(k)) return "bad";
+      return "";
+    }
+
+    function formatearClima(clima) {
+      if (!clima || typeof clima !== "object") {
+        return '<span class="muted">Sin datos</span>';
+      }
+      const estado = String(clima.estado || "OK").toUpperCase();
+      const motivo = clima.motivo ? ` (${esc(clima.motivo)})` : "";
+      const temp = (clima.temp !== undefined && clima.temp !== null && String(clima.temp).trim() !== "")
+        ? ` · ${esc(clima.temp)}°`
+        : "";
+      const ciudad = clima.ciudad ? ` · ${esc(clima.ciudad)}` : "";
+      const cls = estado === "ALERTA" ? "warn" : "ok";
+      return `<span class="badge ${cls}">${esc(estado)}${motivo}</span><span class="muted">${temp}${ciudad}</span>`;
+    }
+
+    function formatearConexionYClave(e) {
+      const partes = [];
+      partes.push(e.conectada ? "Socket: OK" : "Socket: NO");
+      if (typeof e.registrada === "boolean") partes.push(`Reg: ${e.registrada ? "Sí" : "No"}`);
+      if (typeof e.autenticada === "boolean") partes.push(`Auth: ${e.autenticada ? "Sí" : "No"}`);
+      if (typeof e.tiene_clave === "boolean") partes.push(`Clave: ${e.tiene_clave ? "Sí" : "No"}`);
+      return partes.join(" · ");
+    }
+
+    function formatearEvento(ev) {
+      if (typeof ev === "string") return esc(ev);
+      if (ev && typeof ev === "object") {
+        const fecha = ev.fecha ? `<span class="muted">[${esc(ev.fecha)}]</span> ` : "";
+        const origen = ev.origen ? `<b>${esc(ev.origen)}</b> ` : "";
+        const accion = ev.accion ? `<span class="badge ${badgeClass(ev.accion)}">${esc(ev.accion)}</span> ` : "";
+        const quien = ev.quien ? `<span>${esc(ev.quien)}</span> ` : "";
+        const ip = ev.ip ? `<span class="muted">(${esc(ev.ip)})</span> ` : "";
+        const detalle = ev.detalle || ev.mensaje || JSON.stringify(ev);
+        return `${fecha}${origen}${accion}${quien}${ip}${esc(detalle)}`;
+      }
+      return esc(String(ev));
+    }
+
+    function render(data) {
+      document.getElementById("apiTarget").textContent = `API: ${data.apiUrl || "—"}`;
+      const connEl = document.getElementById("connStatus");
+      if (data.apiOnline && (!data.errores || data.errores.length === 0)) {
+        connEl.textContent = "API_Central conectada";
+        connEl.className = "pill ok";
+      } else if (data.apiOnline) {
+        connEl.textContent = "Conexión parcial";
+        connEl.className = "pill";
+      } else {
+        connEl.textContent = "Sin conexión con API_Central";
+        connEl.className = "pill bad";
+      }
+      document.getElementById("lastUpdate").textContent = "Act: " + new Date(data.timestamp).toLocaleTimeString();
+
+      const estaciones = data.estaciones || [];
+      const alertasClima = estaciones.filter(e => e.clima && String(e.clima.estado).toUpperCase() === "ALERTA");
+
+      let alertsHtml = "";
+      if (data.errores && data.errores.length > 0) {
+        alertsHtml += `<div class="err-box"><b>Avisos / errores de conexión con API_Central:</b> ${esc(data.errores.join(" | "))}</div>`;
+      }
+      if (alertasClima.length > 0) {
+        const resumen = alertasClima.map(e => {
+          const id = e.ws_id || e.id || "WS";
+          const lugar = (e.clima && e.clima.ciudad) || e.ubicacion || "";
+          const motivo = (e.clima && e.clima.motivo) || "ALERTA";
+          const temp = (e.clima && e.clima.temp !== undefined && e.clima.temp !== null) ? ` (${e.clima.temp}°)` : "";
+          return `${id}${lugar ? " [" + lugar + "]" : ""}: ${motivo}${temp}`;
+        }).join(" · ");
+        alertsHtml += `<div class="alert-box"><b>Alerta meteorológica activa (WM_W):</b> ${esc(resumen)}</div>`;
+      }
+      document.getElementById("globalAlerts").innerHTML = alertsHtml;
+
+      document.getElementById("wsCount").textContent = estaciones.length;
+      if (estaciones.length === 0) {
+        document.getElementById("wsBody").innerHTML = '<tr><td colspan="5" class="muted">No hay estaciones disponibles</td></tr>';
+      } else {
+        document.getElementById("wsBody").innerHTML = estaciones.map(e => {
+          const wsId = e.ws_id || e.id || "—";
+          const estado = e.estado || "DESCONOCIDO";
+          return `<tr>
+            <td><b>${esc(wsId)}</b></td>
+            <td>${esc(e.ubicacion || "—")}</td>
+            <td><span class="badge ${badgeClass(estado)}">${esc(estado)}</span></td>
+            <td class="muted">${esc(formatearConexionYClave(e))}</td>
+            <td>${formatearClima(e.clima)}</td>
+          </tr>`;
+        }).join("");
+      }
+
+      const riegos = data.riegos || [];
+      document.getElementById("riegosCount").textContent = riegos.length;
+      if (riegos.length === 0) {
+        document.getElementById("riegosBody").innerHTML = '<tr><td colspan="5" class="muted">Sin riegos en curso</td></tr>';
+      } else {
+        document.getElementById("riegosBody").innerHTML = riegos.map(r => {
+          const caudal = (r.caudal !== undefined && r.caudal !== null) ? Number(r.caudal).toFixed(2) : "–";
+          const volumen = (r.volumen !== undefined && r.volumen !== null) ? Number(r.volumen).toFixed(2) : "–";
+          return `<tr>
+            <td><b>${esc(r.ws_id || "—")}</b></td>
+            <td>${esc(r.fo_id || "—")}</td>
+            <td class="num">${esc(caudal)}</td>
+            <td class="num">${esc(volumen)}</td>
+            <td><span class="badge ${badgeClass(r.estado)}">${esc(r.estado || "EN_CURSO")}</span></td>
+          </tr>`;
+        }).join("");
+      }
+
+      const ops = data.operarios || [];
+      document.getElementById("opsCount").textContent = ops.length;
+      if (ops.length === 0) {
+        document.getElementById("opsBody").innerHTML = '<tr><td colspan="3" class="muted">Sin operarios activos</td></tr>';
+      } else {
+        document.getElementById("opsBody").innerHTML = ops.map(o => `<tr>
+          <td><b>${esc(o.fo_id || "—")}</b></td>
+          <td>${esc(o.ws_id || "—")}</td>
+          <td><span class="badge ${badgeClass(o.estado)}">${esc(o.estado || "ACTIVO")}</span></td>
+        </tr>`).join("");
+      }
+
+      const eventos = data.eventos || [];
+      document.getElementById("evCount").textContent = eventos.length;
+      if (eventos.length === 0) {
+        document.getElementById("evLog").innerHTML = '<div class="muted">Sin eventos registrados</div>';
+      } else {
+        document.getElementById("evLog").innerHTML = eventos.map(ev => `<div class="log-item">${formatearEvento(ev)}</div>`).join("");
+      }
+    }
+
+    async function refrescar() {
+      try {
+        const res = await fetch("/api/panel", { cache: "no-store" });
+        const data = await res.json();
+        render(data);
+      } catch (err) {
+        render({
+          apiUrl: "—",
+          timestamp: new Date().toISOString(),
+          apiOnline: false,
+          errores: ["Error consultando /api/panel: " + err.message],
+          estaciones: [],
+          riegos: [],
+          operarios: [],
+          eventos: []
+        });
+      }
+    }
+
+    refrescar();
+    setInterval(refrescar, 2000);
+  </script>
+</body>
+</html>
