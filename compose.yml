@@ -54,6 +54,7 @@ services:
     environment:
       MAIN_CLASS: UA_SD.WM_WS.WM_M
       REGISTRY_URL: ${REGISTRY_URL:-}
+      API_CENTRAL_URL: ${API_CENTRAL_URL:-}
       APP_ARGS: "9101 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-01 RiverPark"
     profiles: ["estaciones"]
 
@@ -65,8 +66,6 @@ services:
       MAIN_CLASS: UA_SD.WM_WS.WM_E
       APP_ARGS: "${KAFKA_HOST:?Define KAFKA_HOST} ${KAFKA_PORT:?Define KAFKA_PORT} ws1-monitor 9101 WS-01"
     profiles: ["estaciones"]
-    stdin_open: true
-    tty: true
 
   # ================= ESTACIÓN WS-02 =====================
   ws2-monitor:
@@ -75,6 +74,7 @@ services:
     environment:
       MAIN_CLASS: UA_SD.WM_WS.WM_M
       REGISTRY_URL: ${REGISTRY_URL:-}
+      API_CENTRAL_URL: ${API_CENTRAL_URL:-}
       APP_ARGS: "9102 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-02 CentralPark"
     profiles: ["estaciones"]
 
@@ -86,9 +86,47 @@ services:
       MAIN_CLASS: UA_SD.WM_WS.WM_E
       APP_ARGS: "${KAFKA_HOST:?Define KAFKA_HOST} ${KAFKA_PORT:?Define KAFKA_PORT} ws2-monitor 9102 WS-02"
     profiles: ["estaciones"]
-    stdin_open: true
-    tty: true
-    
+
+  # ================= ESTACIÓN WS-03 =====================
+  ws3-monitor:
+    <<: *app
+    container_name: WS_M3
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      REGISTRY_URL: ${REGISTRY_URL:-}
+      API_CENTRAL_URL: ${API_CENTRAL_URL:-}
+      APP_ARGS: "9103 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-03 LakeView"
+    profiles: ["estaciones"]
+
+  ws3-engine:
+    <<: *app
+    container_name: WS_E3
+    depends_on: [ws3-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST:?Define KAFKA_HOST} ${KAFKA_PORT:?Define KAFKA_PORT} ws3-monitor 9103 WS-03"
+    profiles: ["estaciones"]
+
+  # ================= ESTACIÓN WS-04 =====================
+  ws4-monitor:
+    <<: *app
+    container_name: WS_M4
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      REGISTRY_URL: ${REGISTRY_URL:-}
+      API_CENTRAL_URL: ${API_CENTRAL_URL:-}
+      APP_ARGS: "9104 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-04 SunsetHill"
+    profiles: ["estaciones"]
+
+  ws4-engine:
+    <<: *app
+    container_name: WS_E4
+    depends_on: [ws4-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST:?Define KAFKA_HOST} ${KAFKA_PORT:?Define KAFKA_PORT} ws4-monitor 9104 WS-04"
+    profiles: ["estaciones"]
+
   # ===================== OPERARIOS ======================
   fo1:
     <<: *app
@@ -97,8 +135,6 @@ services:
       MAIN_CLASS: UA_SD.WM_FO.WM_FO
       APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-01 /app/servicios/servicios_fo1.txt"
     profiles: ["operarios"]
-    stdin_open: true
-    tty: true
 
   fo2:
     <<: *app
@@ -107,9 +143,7 @@ services:
       MAIN_CLASS: UA_SD.WM_FO.WM_FO
       APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-02 /app/servicios/servicios_fo2.txt"
     profiles: ["operarios"]
-    stdin_open: true
-    tty: true
-    
+
   fo3:
     <<: *app
     volumes: ["./src/main/java/UA_SD/WM_FO/servicios:/app/servicios:ro"]
@@ -117,8 +151,6 @@ services:
       MAIN_CLASS: UA_SD.WM_FO.WM_FO
       APP_ARGS: "${KAFKA_HOST} ${KAFKA_PORT} FO-03 /app/servicios/servicios_fo3.txt"
     profiles: ["operarios"]
-    stdin_open: true
-    tty: true
 
 volumes:
   central-data:
