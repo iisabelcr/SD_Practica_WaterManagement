@@ -4,7 +4,7 @@ $env:COMPOSE_PROFILES = "operarios,estaciones,clima"   # Solo hace falta si mant
 docker compose up -d @servicios
 
 foreach ($s in $servicios) {
-  if ($s -match "monitor") { $cmd = "docker compose logs -f --tail 50 $s" }
-  else                     { $cmd = "docker compose attach $s" }
+  # Todas las ventanas con attach, para poder escribir en los menus (salir sin pararlo: Ctrl+P y luego Ctrl+Q)
+  $cmd = "docker compose attach $s"
   Start-Process powershell -WorkingDirectory $PWD -ArgumentList "-NoExit", "-Command", "`$env:COMPOSE_PROFILES='operarios,estaciones,clima'; `$Host.UI.RawUI.WindowTitle='$s'; $cmd"
 }

@@ -577,6 +577,18 @@ public class WM_M {
 
 
     /**
+     * Devuelve dónde se guarda la credencial. La carpeta se elige con la variable CRED_DIR (en Docker es un volumen,
+     * así la credencial no se pierde aunque se borre el contenedor). Si no está definida, se usa la carpeta actual.
+     */
+    private static Path rutaCredencial() throws IOException {
+        Path carpeta = Paths.get(System.getenv().getOrDefault("CRED_DIR", "."));
+        Files.createDirectories(carpeta);
+        return carpeta.resolve("credencial_" + idWS + ".txt");
+    }
+
+
+
+    /**
      * Guarda la credencial enviada por Registry para la WS.
      * @param credencial
      */
@@ -585,7 +597,7 @@ public class WM_M {
         registrada = (credencial != null && !credencial.isBlank());
 
         try {
-            Path ruta = Paths.get("credencial_" + idWS + ".txt"); // Guardamos la ruta del fichero donde se almacena
+            Path ruta = rutaCredencial(); // Guardamos la ruta del fichero donde se almacena
 
             if (registrada) {
                 Files.writeString(ruta, credencialWS, StandardCharsets.UTF_8);
@@ -606,7 +618,7 @@ public class WM_M {
      */
     private static void cargarCredencialLocal() {
         try {
-            Path ruta = Paths.get("credencial_" + idWS + ".txt");
+            Path ruta = rutaCredencial();
 
             if (Files.exists(ruta)) {
                 String credencialLeida = Files.readString(ruta, StandardCharsets.UTF_8).trim();
@@ -866,5 +878,3 @@ public class WM_M {
         ejecutarBucleMenu(); // Menú
     }
 }
-
-

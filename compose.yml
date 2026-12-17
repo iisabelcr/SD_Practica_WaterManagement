@@ -51,10 +51,12 @@ services:
   ws1-monitor:
     <<: *app
     container_name: WS_M1
+    volumes: ["credenciales:/data"]
     environment:
       MAIN_CLASS: UA_SD.WM_WS.WM_M
       REGISTRY_URL: ${REGISTRY_URL:-}
       API_CENTRAL_URL: ${API_CENTRAL_URL:-}
+      CRED_DIR: /data
       APP_ARGS: "9101 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-01 RiverPark"
     profiles: ["estaciones"]
 
@@ -71,10 +73,12 @@ services:
   ws2-monitor:
     <<: *app
     container_name: WS_M2
+    volumes: ["credenciales:/data"]
     environment:
       MAIN_CLASS: UA_SD.WM_WS.WM_M
       REGISTRY_URL: ${REGISTRY_URL:-}
       API_CENTRAL_URL: ${API_CENTRAL_URL:-}
+      CRED_DIR: /data
       APP_ARGS: "9102 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-02 CentralPark"
     profiles: ["estaciones"]
 
@@ -91,10 +95,12 @@ services:
   ws3-monitor:
     <<: *app
     container_name: WS_M3
+    volumes: ["credenciales:/data"]
     environment:
       MAIN_CLASS: UA_SD.WM_WS.WM_M
       REGISTRY_URL: ${REGISTRY_URL:-}
       API_CENTRAL_URL: ${API_CENTRAL_URL:-}
+      CRED_DIR: /data
       APP_ARGS: "9103 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-03 LakeView"
     profiles: ["estaciones"]
 
@@ -111,10 +117,12 @@ services:
   ws4-monitor:
     <<: *app
     container_name: WS_M4
+    volumes: ["credenciales:/data"]
     environment:
       MAIN_CLASS: UA_SD.WM_WS.WM_M
       REGISTRY_URL: ${REGISTRY_URL:-}
       API_CENTRAL_URL: ${API_CENTRAL_URL:-}
+      CRED_DIR: /data
       APP_ARGS: "9104 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-04 SunsetHill"
     profiles: ["estaciones"]
 
@@ -154,3 +162,4 @@ services:
 
 volumes:
   central-data:
+  credenciales:
