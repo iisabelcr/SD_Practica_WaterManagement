@@ -12,9 +12,6 @@ import java.util.Scanner;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
-
 public class WM_M {
     // Atributos de la WS (compartidos por todos los hilos):
     private static String idWS;
@@ -22,6 +19,7 @@ public class WM_M {
     private static String ipCentral;
     private static int puertoCentral;
     private static String registryUrl; // URL de registro (HTTPS)
+    private static String apiCentralUrl; // URL de API_Central (HTTPS), para autenticarse con POST /auth
 
     // Estados de avería, seguridad y conexión:
     private static volatile Socket socketEngineActual = null;
@@ -29,6 +27,7 @@ public class WM_M {
     private static volatile String claveSimetricaWS = null; // Clave única entregada por WM_Central para el Engine
     private static volatile boolean registrada = false;
     private static volatile boolean autenticada = false;
+    private static volatile boolean revocada = false; // Si Central revoca la clave, no se reautentica sola: hay que usar la opción 3 del menú
     private static volatile boolean averia = true; // Se inicializa a true hasta que se conecte el engine
 
     // Variables para la conexión con Central:
@@ -42,7 +41,6 @@ public class WM_M {
     private static volatile boolean menuActivo = false;
 
     // Tramas para la comuncicación del monitor con Central, una vez se haya autenticado:
-    private static String tramaAutenticacion() { return "AUTH|" + idWS + "|" + (credencialWS != null ? credencialWS : ""); }
     private static String tramaAveria() { return "LEAK|" + idWS; }
     private static String tramaRecuperacion() { return "LEAK_RESOLVED|" + idWS; }
     private static String tramaEstado() { return "STATUS|" + idWS + "|" + (centralConectada && autenticada ? "CENTRAL_OK" : "CENTRAL_KO"); }
@@ -58,7 +56,7 @@ public class WM_M {
             this.puertoServidor = puerto;
         }
 
-        @Override 
+        @Override
         public void run() {
             try (ServerSocket servidor = new ServerSocket(puertoServidor);) {
                 logAsync("Monitor a la escucha del Engine en el puerto local " + puertoServidor + "...");
@@ -69,7 +67,7 @@ public class WM_M {
                         socketEngineActual = socketEngine; // Guardamos el socket del Engine
                         engineConectado = true;
                     }
-                    
+
                     logAsync("Conexión establecida con el Engine.");
 
                     // Si ya tenemos clave simétrica de Central, se la pasamos al Engine al conectar:
@@ -79,7 +77,7 @@ public class WM_M {
 
                     mostrarEstado();
                     comprobarSalud(socketEngine); // Iniciamos la comprobación periódica del estado de salud
-                    
+
                     // Se cierra el socket (y se procesa la excepción, en caso de que la haya)
                     try {
                         socketEngine.close();
@@ -95,7 +93,7 @@ public class WM_M {
                     mostrarEstado();
                     logAsync("Engine desconectado. Esperando nueva conexión...");
                 }
-            
+
             } catch (Exception e) {
                 logAsync("Fallo crítico en el Servidor del Monitor: " + e.getMessage());
                 System.exit(1);
@@ -130,11 +128,11 @@ public class WM_M {
                 while (true) {
                     escribirSocket(socketEngine, tramaEstado()); // Manda un mensaje de comprobación de estado de salud
                     String respuesta = leerSocket(socketEngine);
-                    
+
                     // Si el Engine no responde, se sale del bucle para volver a conectarse con él
                     if (respuesta == null) {
                         actualizarAveria(true);
-                        break; 
+                        break;
                     }
 
                     // El mensaje de la comprobación de salud puede ser 'OK' o 'KO'
@@ -191,7 +189,10 @@ public class WM_M {
                 if (credencialWS == null || credencialWS.isBlank()) { // Si la credencial es inválida o no existe
                     autenticada = false;
                     logAsync("WS sin credencial registrada. Usa la opción de registro en WM_Registry desde el menú.");
-                
+
+                } else if (revocada) {
+                    // Clave revocada: se espera a que el usuario se reautentique desde el menú (opción 3)
+
                 } else if (conectarYAutenticarCentral()) {
                     if (averia) {
                         enviarCentral(tramaAveria()); // Si hay avería, hay que notificar a Central
@@ -217,24 +218,32 @@ public class WM_M {
 
 
     /**
-     * Conecta con Central y envía la credencial obtenida a través de Registry.
-     * Utiliza un socket seguro con TLS para la comunicación.
+     * Se autentica en API_Central (POST /auth, HTTPS) para obtener la clave y después
+     * se conecta con Central por socket enviando REGISTER.
      * @return booleano que indica el éxito de la conexión
      */
     private static boolean conectarYAutenticarCentral() {
-        SSLSocket socket = null;
+        Socket socket = null;
         try {
-            // Se crea un socket seguro con TLS para la comunicación con Central:
-            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            socket = (SSLSocket)factory.createSocket();
+            // 1) Autenticación por HTTPS en API_Central: la credencial y la clave solo viajan por aquí
+            String claveRecibida = obtenerClaveDeApiCentral();
+            if (claveRecibida == null) {
+                synchronized (WM_M.class) {
+                    autenticada = false;
+                    claveSimetricaWS = null;
+                }
+                return false;
+            }
+
+            // 2) Conexión por socket normal con Central (por aquí ya no viaja nada secreto)
+            socket = new Socket();
             socket.connect(new InetSocketAddress(ipCentral, puertoCentral), 5000);
-            socket.startHandshake();
 
             // Se crean los canales y se guardan. De esta forma es más fácil enviar y leer mensajes
             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             PrintWriter out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
 
-            out.println(tramaAutenticacion());
+            out.println("REGISTER/" + idWS + "/" + ubicacion);
 
             socket.setSoTimeout(5000); // Tiempo máximo para la respuesta del registro
             String respuesta = in.readLine();
@@ -246,14 +255,12 @@ public class WM_M {
 
             respuesta = respuesta.trim();
 
-            if (respuesta.startsWith("AUTH_OK")) {
-                String[] partes = respuesta.split("\\|", 2);
-                String nuevaClave = (partes.length == 2) ? partes[1].trim() : ""; // Guardamos la clave
+            if (respuesta.startsWith("OK")) {
+                String nuevaClave = claveRecibida; // La clave nos la ha dado API_Central en el POST /auth
 
                 boolean enviarEngine;
                 Socket destinoEngine;
 
-                SSLSocket engineActual;
                 synchronized (WM_M.class) {
                     socketCentral = socket;
                     entradaCentral = in;
@@ -265,19 +272,19 @@ public class WM_M {
                     if (!nuevaClave.isEmpty()) {
                         claveSimetricaWS = nuevaClave;
                     }
-                    
+
                     // Si todo es correcto, se envía la clave al Engine conectado:
                     enviarEngine = engineConectado
-                        && socketEngineActual != null
-                        && !socketEngineActual.isClosed()
-                        && claveSimetricaWS != null
-                        && !claveSimetricaWS.isBlank();
+                            && socketEngineActual != null
+                            && !socketEngineActual.isClosed()
+                            && claveSimetricaWS != null
+                            && !claveSimetricaWS.isBlank();
 
                     destinoEngine = socketEngineActual;
                 }
 
                 logAsync("Autenticación correcta en Central. Clave simétrica actualizada.");
-                
+
                 // Si el Engine está conectado, se le envía la clave simétrica:
                 if (enviarEngine) {
                     enviarClaveAEngine(destinoEngine, claveSimetricaWS);
@@ -286,13 +293,13 @@ public class WM_M {
 
                 mostrarEstado();
                 return true;
-                
+
             } else {
                 synchronized (WM_M.class) {
                     autenticada = false;
                     claveSimetricaWS = null;
                 }
-                
+
                 logAsync("Central ha denegado la autenticación (" + respuesta + "). Revisa registro/credencial.");
                 socket.close();
                 return false;
@@ -351,6 +358,7 @@ public class WM_M {
                 if (linea.equalsIgnoreCase("KEY_REVOKED") || linea.startsWith("REVOKE")) {
                     claveSimetricaWS = null;
                     autenticada = false;
+                    revocada = true;
                     logAsync("¡ALERTA! Central ha revocado la clave de " + idWS + ". Usa 'Reautenticar en Central' en el menú.");
                     mostrarEstado();
                     break;
@@ -382,6 +390,53 @@ public class WM_M {
 
 
     /**
+     * Se autentica en API_Central con POST /auth (HTTPS) enviando id, ubicación y credencial.
+     * @return la clave simétrica de la estación, o null si la autenticación falla
+     */
+    private static String obtenerClaveDeApiCentral() {
+        if (apiCentralUrl == null || apiCentralUrl.isBlank()) {
+            logAsync("Error: API_CENTRAL_URL no está configurada.");
+            return null;
+        }
+        if (credencialWS == null || credencialWS.isBlank()) {
+            logAsync("No hay credencial: registra primero la WS en Registry.");
+            return null;
+        }
+        String baseUrl = apiCentralUrl.endsWith("/") ? apiCentralUrl.substring(0, apiCentralUrl.length() - 1) : apiCentralUrl;
+        String json = String.format("{\"ws_id\":\"%s\",\"ubicacion\":\"%s\",\"credencial\":\"%s\"}",
+                escaparJson(idWS), escaparJson(ubicacion), escaparJson(credencialWS));
+        try {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/auth"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json; charset=UTF-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            String body = response.body() != null ? response.body() : "";
+
+            if (response.statusCode() == 200) {
+                String clave = extraerCampoJson(body, "clave");
+                if (clave == null || clave.isBlank()) {
+                    logAsync("API_Central ha respondido sin clave: " + body);
+                    return null;
+                }
+                return clave.trim();
+            } else if (response.statusCode() == 401) {
+                logAsync("API_Central ha denegado la autenticación. Revisa registro/credencial.");
+            } else {
+                logAsync("Error al autenticar en API_Central. Código: " + response.statusCode() + ". Respuesta: " + body);
+            }
+        } catch (Exception e) {
+            logAsync("No se ha podido contactar con API_Central: " + e.getMessage());
+        }
+        return null;
+    }
+
+
+
+    /**
      * Registra la WS solicitando el alta en Registry.
      */
     private static void registrarEnRegistry() {
@@ -397,7 +452,7 @@ public class WM_M {
         String json = String.format("{\"ws_id\":\"%s\",\"ubicacion\":\"%s\"}", escaparJson(idWS), escaparJson(ubicacion)); // Construimos el JSON de la petición
 
         logAsync("Solicitando alta de " + idWS + " (" + ubicacion + ") en " + registryUrl + " ...");
-        
+
         try {
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(); // Cliente HTTP con timeout de 5 segundos
 
@@ -412,12 +467,12 @@ public class WM_M {
             // Obtenemos la respuesta tras enviar la petición
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode(); // Obtenemos el código de estado de la respuesta
-            
+
             String body = response.body() != null ? response.body() : ""; // Obtenemos el cuerpo de la respuesta
 
             if (status == 201) { // 201: se ha registrado correctamente
                 String credencial = extraerCampoJson(body, "credencial"); // Se obtiene la credencial
-                
+
                 if (credencial == null || credencial.isBlank()) {
                     logAsync("Alta recibida pero sin campo 'credencial' en la respuesta: " + body + ". Código: " + status + ".");
                     return;
@@ -432,7 +487,7 @@ public class WM_M {
 
             } else if (status == 400) { // 400: error en la petición
                 logAsync("Error al registrar en Registry. Código: " + status + ". Respuesta: " + body);
-            
+
             } else {
                 logAsync("Error inesperado al registrar en Registry. Código: " + status + ". Respuesta: " + body);
             }
@@ -479,7 +534,7 @@ public class WM_M {
             // Obtenemos la respuesta tras enviar la petición
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode(); // Obtenemos el código de estado de la respuesta
-            
+
             String body = response.body() != null ? response.body() : ""; // Obtenemos el cuerpo de la respuesta
 
             if (status == 200) { // 200: se ha dado de baja correctamente
@@ -492,7 +547,7 @@ public class WM_M {
 
             } else if (status == 401) { // 401: credencial inválida
                 logAsync("Credencial inválida al dar de baja en Registry. Código: " + status + ". Respuesta: " + body);
-            
+
             } else {
                 logAsync("Error inesperado al dar de baja en Registry. Código: " + status + ". Respuesta: " + body);
             }
@@ -515,8 +570,8 @@ public class WM_M {
         }
 
         logAsync("Solicitando autenticación en Central...");
-        desconectarCentral();
-        conectarYAutenticarCentral();
+        revocada = false;
+        desconectarCentral(); // El hilo de Central se reconecta y se autentica solo en unos segundos
     }
 
 
@@ -528,13 +583,13 @@ public class WM_M {
     private static void guardarCredencialLocal(String credencial) {
         credencialWS = credencial;
         registrada = (credencial != null && !credencial.isBlank());
-        
+
         try {
             Path ruta = Paths.get("credencial_" + idWS + ".txt"); // Guardamos la ruta del fichero donde se almacena
-            
+
             if (registrada) {
                 Files.writeString(ruta, credencialWS, StandardCharsets.UTF_8);
-            
+
             } else {
                 Files.deleteIfExists(ruta); // Si registrada es false, se elimina el archivo de la credencial
             }
@@ -720,7 +775,7 @@ public class WM_M {
         System.out.flush();
     }
 
-    
+
 
     /**
      * Procedimiento que muestra mensajes de iniciación del programa.
@@ -742,45 +797,45 @@ public class WM_M {
      * @return datos
      */
     private static String leerSocket(Socket socket) {
-		try {
-			InputStream aux = socket.getInputStream();
-			DataInputStream flujo = new DataInputStream(aux);
-			return flujo.readUTF();
-        
+        try {
+            InputStream aux = socket.getInputStream();
+            DataInputStream flujo = new DataInputStream(aux);
+            return flujo.readUTF();
+
         } catch (SocketTimeoutException e) {
             return "TIMEOUT";
 
-		} catch (Exception e) {
-			logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
+        } catch (Exception e) {
+            logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
             return null;
-		}
-	}
+        }
+    }
 
 
 
-	/**
+    /**
      * Método que escribe la información dentro del socket.
      * @param socket
      * @param datos
      */
-	private static void escribirSocket(Socket socket, String datos) {
-		try {
-			OutputStream aux = socket.getOutputStream();
-			DataOutputStream flujo = new DataOutputStream(aux);
-			flujo.writeUTF(datos);
+    private static void escribirSocket(Socket socket, String datos) {
+        try {
+            OutputStream aux = socket.getOutputStream();
+            DataOutputStream flujo = new DataOutputStream(aux);
+            flujo.writeUTF(datos);
 
-		} catch (Exception e) {
-			logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
-		}
-	}
-    
+        } catch (Exception e) {
+            logAsync("Ha fallado la conexión con el Engine: " + e.getMessage());
+        }
+    }
+
 
 
     public static void main(String[] args) {
         // Si los argumentos son incorrectos:
         if (args.length < 5) {
-            System.out.println("Uso: $./WM_WS_M puerto_servidor ip_central puerto_central id_ws ubicacion [registry_url]");
-			System.exit(1);
+            System.out.println("Uso: $./WM_WS_M puerto_servidor ip_central puerto_central id_ws ubicacion [registry_url] [api_central_url]");
+            System.exit(1);
         }
 
         // Guardamos la información:
@@ -790,6 +845,7 @@ public class WM_M {
         idWS = args[3];
         ubicacion = args[4];
         registryUrl = (args.length >= 6) ? args[5] : System.getenv().getOrDefault("REGISTRY_URL", "https://localhost:8443"); // Si se especifica la URL de registro, se almacena
+        apiCentralUrl = (args.length >= 7) ? args[6] : System.getenv().getOrDefault("API_CENTRAL_URL", "http://localhost:8081"); // URL de API_Central para /auth
 
         clear();
         iniciarMonitor();
@@ -810,4 +866,5 @@ public class WM_M {
         ejecutarBucleMenu(); // Menú
     }
 }
+
 

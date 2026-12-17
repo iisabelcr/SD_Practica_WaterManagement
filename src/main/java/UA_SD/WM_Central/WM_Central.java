@@ -30,7 +30,7 @@ import java.time.Duration;
 
 
 public class WM_Central {
-    /*Funciones que he modificado: el main-> lee el puerto de la api carga las claves de la base de datos y arranca API_Central
+    /*Funciones que he modificado: el main-> carga las claves de la base de datos y arranca el consumidor de API_Central y la publicación del estado
     ,en el menu se añadio una nueva opcion que es la numero 5 que es restaurar claves ,luego inicioconsumidorkafkaengine descifrar cada mensaje
     del Engine con la clave de su estacion, sino se puede lo apunta como DECRYPT_FAIL y responde con KEY_INVALID.En procesarMensajeEngine
     al recibir WATERING_END si había una alerta de clima pendiente, bloquea la estacion después del riego.inicioconsumidorkafkaoperario
@@ -281,13 +281,13 @@ public class WM_Central {
                         System.out.println("---------------------------------------------------------------------------------------------------\n");
                     }
                     else if(opcion.equalsIgnoreCase("5")){
-                        System.out.println("Dame el id de la estacion a activar:");
+                        System.out.println("Dame el id de la estacion a la que revocar la clave:");
                         String idEstacion = scanner.nextLine().trim();
                         if(restaurarClaves(idEstacion)){
                             System.out.println("Clave de " + idEstacion + " revocada. La estación se ha quedado fuera de servicio.");
                         }
                         else{
-                            System.out.println("No se ha podido restaurar las claves");
+                            System.out.println("No se ha podido revocar la clave");
                         }
                     }
                 }
