@@ -142,6 +142,31 @@ public class API_Central {
         }
     }
 
+    // Construye el JSON, lo cifra con CLAVE_API_CENTRAL y lo envía a Kafka
+    private void enviarAccionAdmin(HttpExchange ex, String id, String tipo, String accionTexto) throws IOException {
+        if (id == null || id.isBlank()) {
+            error(ex, 400, "ID_INVALIDO", "Falta el identificador de estación");
+            return;
+        }
+        if (ultimoEstado != null && buscarEstacion(id) == null) {
+            error(ex, 404, "WS_NO_ENCONTRADA", "La " + id + " no está registrada");
+            return;
+        }
+        JsonObject msg = new JsonObject();
+        msg.addProperty("tipo", tipo);
+        msg.addProperty("ws_id", id);
+        msg.addProperty("ip", ex.getRemoteAddress().getAddress().getHostAddress());
+        if (!enviarACentral(msg, id)) {
+            error(ex, 503, "KAFKA_NO_DISPONIBLE", "No se pudo avisar a la Central");
+            return;
+        }
+        JsonObject resp = new JsonObject();
+        resp.addProperty("ok", true);
+        resp.addProperty("ws_id", id);
+        resp.addProperty("accion", accionTexto);
+        enviar(ex, 200, resp.toString());
+    }
+
     private boolean centralDisponible() {
         return ultimoEstado != null && System.currentTimeMillis() - ultimaActualizacion < MAX_SIN_NOTICIAS_MS;
     }
@@ -318,6 +343,14 @@ public class API_Central {
             resp.addProperty("ws_id", id);
             resp.addProperty("clima", texto(obj, "estado"));
             enviar(ex, 200, resp.toString());
+        } else if (metodo.equalsIgnoreCase("POST") && partes.length == 4 && partes[3].equalsIgnoreCase("bloquear")) {
+            enviarAccionAdmin(ex, partes[2], "BLOQUEAR", "Estación bloqueada");
+        }
+        else if (metodo.equalsIgnoreCase("POST") && partes.length == 4 && partes[3].equalsIgnoreCase("activar")) {
+            enviarAccionAdmin(ex, partes[2], "ACTIVAR", "Estación activada");
+        }
+        else if (metodo.equalsIgnoreCase("POST") && partes.length == 4 && partes[3].equalsIgnoreCase("revocar-clave")) {
+            enviarAccionAdmin(ex, partes[2], "REVOCAR_CLAVE", "Clave revocada");
         }
         else {
             error(ex, 404, "RUTA_NO_ENCONTRADA", "No existe " + metodo + " " + ex.getRequestURI().getPath());

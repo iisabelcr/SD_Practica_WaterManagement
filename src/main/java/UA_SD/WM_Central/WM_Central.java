@@ -579,6 +579,15 @@ public class WM_Central {
             }
             actualizarClima(id, obj.get("estado").getAsString(), motivo, obj.get("temp").getAsString(), obj.get("ciudad").getAsString(), ip);
         }
+        else if (tipo.equalsIgnoreCase("BLOQUEAR")) {
+            bloquearEstacion(id);
+        }
+        else if (tipo.equalsIgnoreCase("ACTIVAR")) {
+            activarEstacion(id);
+        }
+        else if (tipo.equalsIgnoreCase("REVOCAR_CLAVE")) {
+            restaurarClaves(id);
+        }
     }
     //Cifra un mensaje con la clave de la estacion y lo envia al engine por kafka ,con el id de la estacion como key.
     public void enviaraengine(String idest,String mensaje){
