@@ -314,6 +314,7 @@ public class WM_Registry {
         }
 
         estacion.setUbicacion(nuevaUbicacion.trim()); // Se establece la nueva ubicación
+        DatabaseRegistry.guardarEstacion(estacion, estacion.getCredencialHash());
         escribirLog(idWS, ipCliente, "ACTUALIZAR_UBICACION", "Nueva ubicación: " + estacion.getUbicacion());
 
         // Se genera la respuesta JSON:
