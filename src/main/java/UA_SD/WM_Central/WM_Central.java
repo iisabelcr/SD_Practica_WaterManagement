@@ -579,14 +579,24 @@ public class WM_Central {
             }
             actualizarClima(id, obj.get("estado").getAsString(), motivo, obj.get("temp").getAsString(), obj.get("ciudad").getAsString(), ip);
         }
-        else if (tipo.equalsIgnoreCase("BLOQUEAR")) {
-            bloquearEstacion(id);
+        //Ordenes que llegan desde el Front a traves de API_Central: hacen lo mismo que las opciones 2, 3 y 5 del menu
+        else if(tipo.equalsIgnoreCase("BLOQUEAR")){
+            boolean hecho = bloquearEstacion(id);
+            Auditoria.log("FRONT", ip, "BLOQUEO_MANUAL", id + (hecho ? ": bloqueada" : ": no se pudo bloquear"));
         }
-        else if (tipo.equalsIgnoreCase("ACTIVAR")) {
-            activarEstacion(id);
+        else if(tipo.equalsIgnoreCase("ACTIVAR")){
+            boolean hecho = activarEstacion(id);
+            if(hecho){
+                //Si la activamos a mano, ya no esta parada por el clima
+                bloquearclima.remove(id);
+            }
+            Auditoria.log("FRONT", ip, "ACTIVACION_MANUAL", id + (hecho ? ": activada" : ": no se pudo activar"));
         }
-        else if (tipo.equalsIgnoreCase("REVOCAR_CLAVE")) {
-            restaurarClaves(id);
+        else if(tipo.equalsIgnoreCase("REVOCAR_CLAVE")){
+            boolean hecho = restaurarClaves(id);
+            if(!hecho){
+                Auditoria.log("FRONT", ip, "ERROR", id + ": no se pudo revocar la clave");
+            }
         }
     }
     //Cifra un mensaje con la clave de la estacion y lo envia al engine por kafka ,con el id de la estacion como key.
