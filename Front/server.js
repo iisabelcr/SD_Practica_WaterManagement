@@ -27,25 +27,74 @@ async function fetchJsonOrNull(url) {
 }
 
 async function obtenerEstadoPanel() {
-  const [wsRes, riegosRes, operariosRes, eventosRes] = await Promise.all([
+  const [wsRes, riegosRes, operariosRes, eventosRes, estadoRes] = await Promise.all([
     fetchJsonOrNull(`${API_CENTRAL_URL}/ws`),
     fetchJsonOrNull(`${API_CENTRAL_URL}/riegos`),
     fetchJsonOrNull(`${API_CENTRAL_URL}/operarios`),
-    fetchJsonOrNull(`${API_CENTRAL_URL}/eventos?limit=50`)
+    fetchJsonOrNull(`${API_CENTRAL_URL}/eventos?limit=50`),
+    fetchJsonOrNull(`${API_CENTRAL_URL}/estado`)
   ]);
 
-  const errores = [wsRes.error, riegosRes.error, operariosRes.error, eventosRes.error].filter(Boolean);
+  const errores = [
+    wsRes.error,
+    riegosRes.error,
+    operariosRes.error,
+    eventosRes.error,
+    estadoRes.error
+  ].filter(Boolean);
+
+  const estadoCentral = (estadoRes.data && typeof estadoRes.data === "object")
+    ? estadoRes.data
+    : { central_disponible: false, ultima_actualizacion: null };
 
   return {
     apiUrl: API_CENTRAL_URL,
     timestamp: new Date().toISOString(),
-    apiOnline: errores.length < 4,
+    apiOnline: !(wsRes.error && riegosRes.error && operariosRes.error && eventosRes.error && estadoRes.error),
+    centralDisponible: estadoCentral.central_disponible !== false && !estadoRes.error,
+    ultimaActualizacionCentral: estadoCentral.ultima_actualizacion || null,
     errores,
     estaciones: Array.isArray(wsRes.data) ? wsRes.data : [],
     riegos: Array.isArray(riegosRes.data) ? riegosRes.data : [],
     operarios: Array.isArray(operariosRes.data) ? operariosRes.data : [],
     eventos: Array.isArray(eventosRes.data) ? eventosRes.data : []
   };
+}
+
+async function proxyAccion(req, res, targetPath) {
+  let rawBody = "";
+  req.on("data", chunk => { rawBody += chunk.toString("utf8"); });
+  req.on("end", async () => {
+    try {
+      const upstream = await fetch(`${API_CENTRAL_URL}${targetPath}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: rawBody || "{}",
+        signal: AbortSignal.timeout(5000)
+      });
+      const text = await upstream.text();
+      res.writeHead(upstream.status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store"
+      });
+      res.end(text || JSON.stringify({
+        error: `HTTP ${upstream.status}`,
+        mensaje: "API_Central no expone aún esta acción o devolvió respuesta vacía"
+      }));
+    } catch (err) {
+      res.writeHead(502, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store"
+      });
+      res.end(JSON.stringify({
+        error: "API_CENTRAL_NO_DISPONIBLE",
+        mensaje: `No se pudo contactar con API_Central: ${err.message}`
+      }));
+    }
+  });
 }
 
 function servirArchivo(res, filePath, contentType) {
@@ -73,6 +122,14 @@ const server = http.createServer(async (req, res) => {
       "Cache-Control": "no-store"
     });
     res.end(JSON.stringify(payload));
+    return;
+  }
+
+  const matchAccion = urlPath.match(/^\/api\/ws\/([^/]+)\/(bloquear|activar|revocar-clave)$/);
+  if (matchAccion && req.method === "POST") {
+    const wsId = encodeURIComponent(decodeURIComponent(matchAccion[1]));
+    const accion = matchAccion[2];
+    await proxyAccion(req, res, `/ws/${wsId}/${accion}`);
     return;
   }
 
