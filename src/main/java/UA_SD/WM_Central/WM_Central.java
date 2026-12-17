@@ -5,11 +5,6 @@ import UA_SD.MODELAJEDATOS.Estacion;
 import UA_SD.MODELAJEDATOS.Operario;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -17,6 +12,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.net.Socket;
 import java.net.ServerSocket;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -29,18 +26,24 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
-import javax.crypto.KeyGenerator;
 import java.time.Duration;
 
 
 public class WM_Central {
+    /*Funciones que he modificado: el main-> lee el puerto de la api carga las claves de la base de datos y arranca API_Central
+    ,en el menu se añadio una nueva opcion que es la numero 5 que es restaurar claves ,luego inicioconsumidorkafkaengine descifrar cada mensaje
+    del Engine con la clave de su estacion, sino se puede lo apunta como DECRYPT_FAIL y responde con KEY_INVALID.En procesarMensajeEngine
+    al recibir WATERING_END si había una alerta de clima pendiente, bloquea la estacion después del riego.inicioconsumidorkafkaoperario
+    apunta la hora del último mensaje de cada operario.En la de bloquear y la de activar estacion envian BLOQUEAR Y ACTIVAR cifrados y apuntan el cambio de
+    estado en la auditoria.Luego en las funciones asignaroperario,iniciarriegomanual,liberaroperario,notificarfuga y procesardesconexionestacion se apuntan o se borran
+    la hora de inicio del riego.
+     */
     private static ConcurrentHashMap<String,String> ultimofo= new ConcurrentHashMap<>();
     private static ConcurrentHashMap<String,String> inicioriego= new ConcurrentHashMap<>();
     // Para saber si una estación está fuera de servicio porque se le revocó la clave
     private static Set<String> revocadas=ConcurrentHashMap.newKeySet();
-    //Esto se lo pregunte a la IA
-    private static final String REGISTRY_URL = System.getenv("REGISTRY_URL");
-    private static HttpClient clienteHttp = HttpClient.newHttpClient();
+    //Clave AES que compartimos solo con API_Central para cifrar lo que nos manda por Kafka (claves de las estaciones, clima...)
+    private static final String CLAVE_API = System.getenv("CLAVE_API_CENTRAL");
     //Esto es para guardar las claves
     private ConcurrentHashMap<String, String> claves= new ConcurrentHashMap<>();
     //Hay que saber distinguir de lo que tenemos en la otra clase WM_W ,la central sirve para saber que tiempo hacia la ultima ve
@@ -94,6 +97,7 @@ public class WM_Central {
             this.estaciones = new CopyOnWriteArrayList<>(estaciones);
         }
     }
+    //Guarda la clave de una estacion en memoria y en la BD.
     public void guardarclave(String id, String clave){
         claves.put(id,clave);
         Clave e=new Clave(id, clave);
@@ -108,6 +112,7 @@ public class WM_Central {
             activarEstacion(id);
         }
     }
+    //Revoca la clave de una estacion ,la bloquea ,borra su clave ,avisa al monitor con KEY_REVOKED y lo apunta en la auditoria.
     public synchronized boolean restaurarClaves(String id){
         Estacion est=buscarEstacionMemoria(id);
         boolean restarurado=false;
@@ -126,16 +131,19 @@ public class WM_Central {
             // así se entera al momento y puede autenticarse otra vez.
             ClientHandler han=mapeoestaciones.get(id);
             if(han!=null){
-                han.escribirSocket("KEY_REVOKED/" + id);
+                han.escribirSocket("KEY_REVOKED");
             }
             restarurado=true;
             Auditoria.log("CENTRAL", "local", "CLAVE_REVOCADA", "Claves de " + id + " restauradas");
         }
         return restarurado;
     }
+    //Devuelve el ultimo tiempo recibido de una estacion
     public String[] getClima(String id){
         return clima.get(id);
     }
+    //Guarda el tiempo recibido y si ha cambiado ,bloquea la estacion(seria una alerta) o la reactiva(fin de la alerta).Si estaba
+    //regando,la apunta para pararla al terminar el riego.
     public synchronized void actualizarClima(String id,String estado,String motivo,String temp,String ciudad, String ip){
         String[] antiguo= clima.get(id);
         String estado_anterior;
@@ -290,9 +298,11 @@ public class WM_Central {
     public KafkaProducer<String, String> getProducer() {
         return producer;
     }
+    //Al arrancar ,carga en memoria ,las claves guardas en la BD.
     public void cargarClaves(String e,Clave c){
         claves.put(e, c.getClave());
     }
+    //Dice si una estacion tien clave.
     public boolean tieneClave(String id){
         boolean verdad=false;
         if(claves.containsKey(id)){
@@ -300,42 +310,13 @@ public class WM_Central {
         }
         return verdad;
     }
+    //Devuelve la clave de una estacion o null si no tiene.
     public String claveDe(String id){
         String cla = null;
         if(claves.containsKey(id)){
             cla=claves.get(id);
         }
         return cla;
-    }
-    public boolean validarEnRegistry(String wsId,String credencial){
-        try{
-            String url= REGISTRY_URL + "/ws/" + wsId + "/validar";
-            JsonObject cuerpo = new JsonObject();
-            cuerpo.addProperty("credencial",credencial);
-            HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(String.valueOf(cuerpo))).build();
-            HttpResponse<String> response = clienteHttp.send(request, HttpResponse.BodyHandlers.ofString());
-            if(response.statusCode()!=200){
-                return false;
-            }
-            //Esto se pone porque con el 200 no basta sabes se necesita leer si "valida" es true o false
-            JsonObject resp = JsonParser.parseString(response.body()).getAsJsonObject();
-            return resp.get("valida").getAsBoolean();
-
-        }catch(Exception e){
-            System.out.println("Registry no disponible");
-            return false;
-        }
-    }
-    //Este metodo se lo pedi a la ia porque no sabia cuales eran los metodos para generar claves
-    public String generarclave(){
-        try{KeyGenerator generar= KeyGenerator.getInstance("AES");
-        generar.init(256);
-        byte[] bytes= generar.generateKey().getEncoded();
-        return Base64.getEncoder().encodeToString(bytes);
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
-        }
-
     }
     public static void main(String[] args){
         String puerto;
@@ -345,19 +326,19 @@ public class WM_Central {
         try {
             // Validamos que se pasen los 3 parámetros mínimos exigidos no se si son 3 o 4 por ahora son 4
             // Validamos que se pasen los 3 parámetros mínimos exigidos
-            if (args.length < 4) {
+            if (args.length < 3) {
                 System.out.println("Indicame el puerto_socket ip_broker_kafka puerto_broker_kafka");
                 System.exit(1);// Detiene la ejecución limpia y controlada si faltan argumentos
+            }
+            //Sin esta clave no podemos entendernos con API_Central, asi que no arrancamos
+            if (CLAVE_API == null || CLAVE_API.isBlank()) {
+                System.out.println("Falta la variable de entorno CLAVE_API_CENTRAL (la misma que en API_Central)");
+                System.exit(1);
             }
 
             puerto = args[0];
             ipKafka = args[1];
             puertoKafka = args[2];
-            //Sirve par alocal y para el railway eso se lo pregunte a la ia
-            String puertoApi = System.getenv("PORT");
-            if (puertoApi == null) {
-                puertoApi = args[3];
-            }
             DatabaseManager.initDatabase();
             WM_Central central = new WM_Central();
             List<Estacion> guardadasestaciones = DatabaseManager.leerTodasEstaciones();
@@ -389,13 +370,11 @@ public class WM_Central {
             central.inicioproductokafka(ipKafka, puertoKafka);
             central.incioconsumidorkafkaoperario(ipKafka, puertoKafka, "fo_central");
             central.incioconsumidorkafkaengine(ipKafka, puertoKafka, "engine_central");
+            //API_Central ahora es otro programa: nos hablamos con ella por Kafka
+            central.inicioconsumidorkafkaapi(ipKafka, puertoKafka, "api_central");
+            central.iniciarpublicacionestado();
 
             central.menu();
-            try {
-                new ApiCentral(central, Integer.parseInt(puertoApi)).iniciar();
-            } catch (IOException e) {
-                System.err.println("No se pudo iniciar Api central: " + e.getMessage());
-            }
             /*
             try {
                 new WebPanel(central, WebPanel.puertoPorDefecto()).iniciar();
@@ -460,6 +439,148 @@ public class WM_Central {
             enviarmensajekafka(mensaje, "central_fo", operario);
         }
     }
+    /*
+    API_Central ya no va dentro de la Central, es otro programa. Para que no se caigan a la vez, nos comunicamos
+    por Kafka:
+     - Cada 2 segundos le mandamos por el topic central_api una "foto" con el estado (estaciones, riegos, operarios
+       y ultimos eventos). Si la Central se cae, API_Central sigue respondiendo con la ultima foto que tiene.
+     - API_Central nos manda por el topic api_central las claves nuevas, los fallos de autenticacion y el clima.
+       Como viajan claves, esos mensajes van cifrados con CLAVE_API_CENTRAL. Si la Central esta caida, se quedan
+       en Kafka y los leemos al volver a arrancar.
+     */
+    public void iniciarpublicacionestado(){
+        Thread hiloEstado = new Thread(() -> {
+            while(true){
+                try{
+                    enviarmensajekafka(generarEstadoJson(), "central_api", "estado");
+                    Thread.sleep(2000);
+                }catch(InterruptedException e){
+                    return;
+                }catch(Exception e){
+                    System.err.println("No se pudo publicar el estado para API_Central: " + e.getMessage());
+                }
+            }
+        });
+        hiloEstado.setDaemon(true);
+        hiloEstado.start();
+    }
+    //Prepara el JSON con todo lo que necesita API_Central para contestar al Front
+    public String generarEstadoJson(){
+        JsonObject todo = new JsonObject();
+        JsonArray lestaciones = new JsonArray();
+        JsonArray lriegos = new JsonArray();
+        JsonArray loperarios = new JsonArray();
+        for(int i=0;i<estaciones.size();i++){
+            Estacion est = estaciones.get(i);
+            String id = est.getId();
+            JsonObject e = new JsonObject();
+            e.addProperty("ws_id", id);
+            e.addProperty("ubicacion", est.getUbicacion());
+            e.addProperty("estado", est.getEstado());
+            e.addProperty("conectada", mapeoestaciones.containsKey(id));
+            e.addProperty("tiene_clave", tieneClave(id));
+            String[] cen = clima.get(id);
+            if(cen == null){
+                e.add("clima", JsonNull.INSTANCE);
+            }
+            else{
+                JsonObject c = new JsonObject();
+                c.addProperty("estado", cen[0]);
+                c.addProperty("motivo", cen[1]);
+                try{
+                    c.addProperty("temp", Double.parseDouble(cen[2]));
+                }catch(Exception ex){
+                    c.addProperty("temp", cen[2]);
+                }
+                c.addProperty("ciudad", cen[3]);
+                e.add("clima", c);
+            }
+            lestaciones.add(e);
+            String op = est.getOperarioId();
+            if(est.getEstado().equalsIgnoreCase("WATERING")){
+                JsonObject r = new JsonObject();
+                r.addProperty("ws_id", id);
+                r.addProperty("fo_id", op);
+                r.addProperty("caudal", est.getCaudalactual());
+                r.addProperty("volumen", est.getVolumenacum());
+                r.addProperty("estado", "EN_CURSO");
+                lriegos.add(r);
+                if(op != null && !op.equalsIgnoreCase("CENTRAL") && !op.equalsIgnoreCase("MANUAL")){
+                    JsonObject o = new JsonObject();
+                    o.addProperty("fo_id", op);
+                    o.addProperty("estado", "REGANDO");
+                    o.addProperty("ws_id", id);
+                    o.add("ip", JsonNull.INSTANCE);
+                    loperarios.add(o);
+                }
+            }
+        }
+        JsonArray leventos = new JsonArray();
+        ArrayList<String> lineas = Auditoria.leerUltimos(100);
+        for(int i=0;i<lineas.size();i++){
+            try{
+                leventos.add(JsonParser.parseString(lineas.get(i)));
+            }catch(Exception ex){
+                //Si hay alguna linea rota en el log, la saltamos
+            }
+        }
+        todo.addProperty("fecha", Instant.now().toString());
+        todo.add("estaciones", lestaciones);
+        todo.add("riegos", lriegos);
+        todo.add("operarios", loperarios);
+        todo.add("eventos", leventos);
+        return todo.toString();
+    }
+    //Escucha lo que nos manda API_Central. Usa "earliest" para que, si la Central estaba caida, lea lo que se quedo pendiente.
+    public void inicioconsumidorkafkaapi(String ipBroker, String puertoBroker, String topic){
+        Thread hiloApi = new Thread(() -> {
+            Properties props = new Properties();
+            props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, ipBroker + ":" + puertoBroker);
+            props.put(ConsumerConfig.GROUP_ID_CONFIG, "grupo-central-api");
+            props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+            props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+            props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+            KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props);
+            consumer.subscribe(Collections.singletonList(topic));
+            while(true){
+                try{
+                    ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(100));
+                    for (ConsumerRecord<String, String> record : records) {
+                        procesarMensajeApi(record.value());
+                    }
+                }catch(Exception e){
+                    System.err.println("Error leyendo de API_Central: " + e.getMessage());
+                }
+            }
+        });
+        hiloApi.start();
+    }
+    private void procesarMensajeApi(String cifrado){
+        JsonObject obj;
+        try{
+            obj = JsonParser.parseString(Cifrado.decrypt(cifrado, CLAVE_API)).getAsJsonObject();
+        }catch(Exception e){
+            Auditoria.log("API_Central", "kafka", "DECRYPT_FAIL", "Mensaje de API_Central que no se pudo descifrar");
+            return;
+        }
+        String tipo = obj.get("tipo").getAsString();
+        String id = obj.get("ws_id").getAsString();
+        String ip = obj.get("ip").getAsString();
+        if(tipo.equalsIgnoreCase("CLAVE")){
+            recibirClave(id, obj.get("ubicacion").getAsString(), obj.get("clave").getAsString(), ip);
+        }
+        else if(tipo.equalsIgnoreCase("AUTH_FAIL")){
+            Auditoria.log(id, ip, "AUTH_FAIL", "Credencial no válida o WS no registrada");
+        }
+        else if(tipo.equalsIgnoreCase("CLIMA")){
+            String motivo = null;
+            if(obj.has("motivo") && !obj.get("motivo").isJsonNull()){
+                motivo = obj.get("motivo").getAsString();
+            }
+            actualizarClima(id, obj.get("estado").getAsString(), motivo, obj.get("temp").getAsString(), obj.get("ciudad").getAsString(), ip);
+        }
+    }
+    //Cifra un mensaje con la clave de la estacion y lo envia al engine por kafka ,con el id de la estacion como key.
     public void enviaraengine(String idest,String mensaje){
         String clave= claveDe(idest);
         if(clave==null){
@@ -513,17 +634,17 @@ public class WM_Central {
                                 String clave= claveDe(idWS);
                                 if(clave==null){
                                     Auditoria.log(idWS,"kafka","DECRYPT_FAIL","La estacion no tiene clave porque esta revocada o esta sin autentificar");
-                                    enviarmensajekafka("KEY_INVALID/" + idWS, "central_engine", idWS);
+                                    enviarmensajekafka("KEY_INVALID", "central_engine", idWS);
                                     continue;
                                 }
                                 String textodescifrado;
                                 try{
-                                         textodescifrado=Cifrado.decrypt(record.value(),clave);
-                                    }catch(Exception e){
-                                        Auditoria.log(idWS,"kafka","DECRYPT_FAIL","Mensaje no se pudo descifrar");
-                                        enviarmensajekafka("KEY_INVALID/" + idWS, "central_engine", idWS);
-                                        continue;
-                                    }
+                                    textodescifrado=Cifrado.decrypt(record.value(),clave);
+                                }catch(Exception e){
+                                    Auditoria.log(idWS,"kafka","DECRYPT_FAIL","Mensaje no se pudo descifrar");
+                                    enviarmensajekafka("KEY_INVALID", "central_engine", idWS);
+                                    continue;
+                                }
                                 String[] trama = textodescifrado.split("/");
                                 if (trama.length >= 2 && trama[1].equalsIgnoreCase(idWS)) {
                                     procesarMensajeEngine(trama);
@@ -936,23 +1057,18 @@ public class WM_Central {
             }
         }
     }
-    //Metodo nuevo
-        public String autentificar(String id,String ubicacion,String credencial,String ip){
-            if(!validarEnRegistry(id,credencial)){
-                Auditoria.log(id,ip,"AUTH_FAIL","Credencial no válida o WS no registrada");
-                return null;
-            }
-            String clave=generarclave();
-            guardarclave(id,clave);
-            Estacion est=buscarEstacionMemoria(id);
-            if(est==null){
-                Estacion est2=new Estacion(id,ubicacion);
-                actualizarEstacionEnSistema(est2);
-            }
-            quitarevocada(id);
-            Auditoria.log(id,ip,"AUTH_OK","Clave entregada");
-            return clave;
+    //Ahora la credencial la valida API_Central (que es otro programa). Cuando es valida, API_Central genera la clave y nos la manda
+    //por Kafka. Aqui la guardamos, creamos la estacion si no existe, la reactivamos si estaba revocada y lo apuntamos en la auditoria.
+    public synchronized void recibirClave(String id,String ubicacion,String clave,String ip){
+        guardarclave(id,clave);
+        Estacion est=buscarEstacionMemoria(id);
+        if(est==null){
+            Estacion est2=new Estacion(id,ubicacion);
+            actualizarEstacionEnSistema(est2);
         }
+        quitarevocada(id);
+        Auditoria.log(id,ip,"AUTH_OK","Clave entregada");
+    }
     /**
      buscarEstacionMemoria permite consultar los datos en tiempo real desde la lista this.estaciones(yo puse getesatciones)
      sin perder rendimiento abriendo SQLite ni leer datos antiguos que pueden estar desfasados, mientras que actualizarEstacionEnSistema

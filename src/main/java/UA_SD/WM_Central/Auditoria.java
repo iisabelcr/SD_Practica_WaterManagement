@@ -16,6 +16,7 @@ import java.util.List;
 
 public class Auditoria {
     private static final String FICHERO = System.getenv().getOrDefault("AUDIT_PATH", "auditoria.log");
+    //Escribe una linea JSON en el fichero de auditoria con la fecha ,el origen ,quien ,IP ,acción y el detalle.Es sincronizada porque la usan varios hilos
     public static synchronized void log(String quien, String ip, String accion, String detalle){
         Path ruta = Path.of(FICHERO);
         JsonObject nuevoJson = new JsonObject();
@@ -41,6 +42,7 @@ public class Auditoria {
         }
     }
     //Este metodo se lo pregunte a la ia como hacerlo
+    //Devuelve las ultimas N lineas del log ,van de las mas nuevas a las mas antigua.
     public static ArrayList<String> leerUltimos(int n){
         ArrayList<String> resultado = new ArrayList<>();
         Path ruta = Path.of(FICHERO);

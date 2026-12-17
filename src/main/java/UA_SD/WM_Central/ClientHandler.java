@@ -44,14 +44,27 @@ public class ClientHandler implements Runnable{
         //PrintWriter nunca lanza excepciones, por eso ya no hace falta el try/catch
         salida.println(mensaje);
     }
+    //En lo que se ha añadido aquí es solo se acepta si la estación ya se autentifca por /auth.En LEAK apunta la fuga
+    //en la auditoria.
     public String processtrama(String trama){
         String respuesta="";
         if(trama!=null){
-            String[] parts =trama.split("/",4);
+            String[] parts =trama.split("[/|]",4);
             if (parts.length>=1){
                 if(parts[0].equalsIgnoreCase("REGISTER") && parts.length>=3){
                     String id = parts[1];
                     String ubicacion = parts[2];
+                    //La clave nos llega desde API_Central por Kafka y puede tardar un poco mas que el REGISTER del Monitor,
+                    //asi que esperamos hasta 3 segundos antes de rechazarlo
+                    int intentos = 0;
+                    while(!central.tieneClave(id) && intentos < 30){
+                        try{
+                            Thread.sleep(100);
+                        }catch(InterruptedException e){
+                            break;
+                        }
+                        intentos++;
+                    }
                     if(!central.tieneClave(id)){
                         respuesta="AUTH_DENIED/Autenticate primero por /auth";
                     }
@@ -157,6 +170,7 @@ public class ClientHandler implements Runnable{
     }
     //Para enviar una trama necesito el productor el mensaje que ya esta aqui y el topico
     //(Se publica en Kafka; el socket solo se comprueba para saber si la estación sigue conectada)
+    //Los mensajes al Engien ahora salen cifrados (a través de enviaraengine).
     public void enviarTrama(String s,String topic) {
         if(salida !=null && this.socketCliente != null && !this.socketCliente.isClosed()){
             central.enviaraengine(idEstacion,s);

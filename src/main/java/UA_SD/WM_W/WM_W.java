@@ -20,6 +20,7 @@ public class WM_W {
     private static String  urlCentral;
     //Son static ya que no se crea ningun objeto WM_W
     //El mapa es concurrent porque lo usan a la vez en el menu
+    //Las opciones 2 y 3 del menu lo que hacen es añadir,cambiar o quitar la ciudad de una estacion en el mapa pero sin tener que reiniciarr el sistema
     private static int mostrarMenu(Scanner sc){
         boolean no_valida=true;
         int opcion=0;
@@ -43,6 +44,7 @@ public class WM_W {
         }
         return opcion;
     }
+    //Loq eu hace esta funcion es mostrar que ciudad tiee asignada cada estacion
     private static void verEstaciones(){
         if(mapa.isEmpty()){
             System.out.println("No existen estaciones apuntadas");
@@ -53,6 +55,8 @@ public class WM_W {
             System.out.println(clave + " | " + valor)
         );
     }
+    //Lo que hace esta funcion es pedir a openwather el tiempo de una ciudad y dependiendo del tiempo devolvera un estado
+    //puede ser una alerta que puede ser por helada o por lluvia,o ok con su temperatura.
     private static JsonObject consultarClima(String ciudad){
         JsonObject nuevoJson = new JsonObject();
         try{
@@ -96,6 +100,7 @@ public class WM_W {
 
         }
     }
+    //Es un hilo que cada 4 segundos se consulta el tiempo de todas las estaciones y se lo envia a la central
     public static void HiloClima(){
         Thread HiloClimaxd = new Thread(new Runnable() {
             @Override
@@ -125,6 +130,7 @@ public class WM_W {
         });
         HiloClimaxd.start();
     }
+    //Lo que hace es enviar el estado del tiempo de una estacion a la API_Central. Si la central no responde,sigue funcionando.
     private static void notificarCentral(String ws,JsonObject clima){
         try{
             String url= urlCentral+"/ws/"+ ws + "/clima";
@@ -141,6 +147,9 @@ public class WM_W {
             System.out.println("API_Central no disponible");
         }
     }
+    //Lo que hace esta función es leer la url del api_central que viene a ser el argumento
+    //luego la api key del openweather que es una variable de entorno,luego arranca el hilo
+    // del clima y muestra el menu
     public static void main(String[] args){
         if(args.length<1){
             System.out.println("Uso: WM_W url_api_central");

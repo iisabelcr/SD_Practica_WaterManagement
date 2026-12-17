@@ -13,6 +13,7 @@ public class Cifrado {
     private static final String ALGORITHM = "AES/GCM/NoPadding";
     private static final int IV_LENGTH = 12;
     private static final int TAG_LENGTH_BIT = 128;
+    //Cifra un texto con AES-GCm y un IV aletorio nuevo y devuleve base64 con el IV + texto cifrado + el tag.
     public static String encrypt(String plainText,String claveBase64) throws Exception {
         SecretKey key = new SecretKeySpec(Base64.getDecoder().decode(claveBase64), "AES");
         byte[] iv = new byte[IV_LENGTH];
@@ -32,6 +33,7 @@ public class Cifrado {
 
         return Base64.getEncoder().encodeToString(buffer.array());
     }
+    //Separa el iv ,descifra y comprueba el tag, si la clave no es la buena o el mensaje se ha modificado ,lanza una exxcepcion.
     public static String decrypt(String base64Payload, String claveBase64) throws Exception {
         SecretKey key = new SecretKeySpec(Base64.getDecoder().decode(claveBase64), "AES");
         byte[] decoded = Base64.getDecoder().decode(base64Payload);
