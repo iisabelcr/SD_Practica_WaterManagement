@@ -55,9 +55,9 @@ public class ClientHandler implements Runnable{
                     String id = parts[1];
                     String ubicacion = parts[2];
                     //La clave nos llega desde API_Central por Kafka y puede tardar un poco mas que el REGISTER del Monitor,
-                    //asi que esperamos hasta 3 segundos antes de rechazarlo
+                    //asi que esperamos hasta 10 segundos antes de rechazarlo
                     int intentos = 0;
-                    while(!central.tieneClave(id) && intentos < 30){
+                    while(!central.tieneClave(id) && intentos < 100){
                         try{
                             Thread.sleep(100);
                         }catch(InterruptedException e){
@@ -90,13 +90,38 @@ public class ClientHandler implements Runnable{
                     }
                 }
                 else if (parts[0].equalsIgnoreCase("UPDATE_STATUS") && parts.length >= 3) {
-                    Estacion est = this.central.buscarEstacionMemoria(parts[1]);
-                    if (est != null) {
-                        est.setEstado(parts[2]);
-                        this.central.actualizarEstacionEnSistema(est);
-                        respuesta = "OK/STATUS_UPDATED";
-                    } else {
-                        respuesta = "STATUS/ERROR/Station not found";
+                    String idPedido = parts[1];
+                    String nuevoEstado = parts[2].trim().toUpperCase();
+
+                    if (idEstacion == null) {
+                        respuesta = "STATUS/ERROR/Estacion no registrada";
+                    }
+                    else if (!idEstacion.equalsIgnoreCase(idPedido)) {
+                        respuesta = "STATUS/ERROR/Solo puedes cambiar tu propia estacion";
+                    }
+                    else if (!nuevoEstado.equals("AVAILABLE") && !nuevoEstado.equals("LEAK")) {
+                        respuesta = "STATUS/ERROR/Estado no permitido";
+                    }
+                    else {
+                        Estacion est = this.central.buscarEstacionMemoria(idEstacion);
+                        if (est == null) {
+                            respuesta = "STATUS/ERROR/Station not found";
+                        }
+                        else if (est.getEstado().equalsIgnoreCase("OUT_OF_SERVICE")
+                                || est.getEstado().equalsIgnoreCase("WATERING")) {
+                            respuesta = "STATUS/ERROR/No se puede cambiar el estado ahora (" + est.getEstado() + ")";
+                        }
+                        else if (nuevoEstado.equals("LEAK")) {
+                            this.central.notificarFuga(idEstacion, true);
+                            Auditoria.log(idEstacion, socketCliente.getInetAddress().getHostAddress(),
+                                    "FUGA", "Avería notificada con UPDATE_STATUS");
+                            respuesta = "OK/STATUS_UPDATED";
+                        }
+                        else {
+                            est.setEstado("AVAILABLE");
+                            this.central.actualizarEstacionEnSistema(est);
+                            respuesta = "OK/STATUS_UPDATED";
+                        }
                     }
                 }
                 else if (parts[0].equalsIgnoreCase("LEAK")) {

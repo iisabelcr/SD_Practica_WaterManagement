@@ -135,6 +135,28 @@ services:
       APP_ARGS: "${KAFKA_HOST:?Define KAFKA_HOST} ${KAFKA_PORT:?Define KAFKA_PORT} ws4-monitor 9104 WS-04"
     profiles: ["estaciones"]
 
+  # ================= ESTACIÓN WS-06 =====================
+  ws6-monitor:
+    <<: *app
+    container_name: WS_M6
+    volumes: ["credenciales:/data"]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_M
+      REGISTRY_URL: ${REGISTRY_URL:-}
+      API_CENTRAL_URL: ${API_CENTRAL_URL:-}
+      CRED_DIR: /data
+      APP_ARGS: "9106 ${CENTRAL_HOST:?Define CENTRAL_HOST} ${CENTRAL_PORT:?Define CENTRAL_PORT} WS-06 Huerto"
+    profiles: ["estaciones"]
+
+  ws6-engine:
+    <<: *app
+    container_name: WS_E6
+    depends_on: [ws6-monitor]
+    environment:
+      MAIN_CLASS: UA_SD.WM_WS.WM_E
+      APP_ARGS: "${KAFKA_HOST:?Define KAFKA_HOST} ${KAFKA_PORT:?Define KAFKA_PORT} ws6-monitor 9106 WS-06"
+    profiles: ["estaciones"]
+
   # ===================== OPERARIOS ======================
   fo1:
     <<: *app

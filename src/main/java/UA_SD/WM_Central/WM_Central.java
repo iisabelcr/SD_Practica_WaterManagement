@@ -123,8 +123,9 @@ public class WM_Central {
             System.out.println("Esa estación no tiene clave");
         }
         else{
-            revocadas.add(id);
-            bloquearEstacion(id);
+            if(bloquearEstacion(id)){
+                revocadas.add(id);   // solo si la hemos bloqueado nosotros al revocar
+            }
             borrarclave(id);
             //Esto sirve para avisar al Monitor,que a traves de mapeoestacciones se guardaba todas aquellas estaciones que estaban conectadas es decir el
             // clienthandler que es el objeto que maneja su conexion por socket con el monitor de esa estación, y se les avisaba de que su llave ya no vale,

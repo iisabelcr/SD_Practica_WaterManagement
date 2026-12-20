@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import java.net.*;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Scanner;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,7 +16,7 @@ import java.net.http.HttpResponse;
 public class WM_W {
     private static Estacion estaciones;
     private static ConcurrentHashMap<String,String> mapa=new ConcurrentHashMap<>();
-    private static HttpClient cliente = HttpClient.newHttpClient();
+    private static HttpClient cliente = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private static String apikEY;
     private static String  urlCentral;
     //Son static ya que no se crea ningun objeto WM_W
@@ -121,7 +122,7 @@ public class WM_W {
 
                     }
                     try {
-                        Thread.sleep(4000);                 // cada 4 segundos
+                        Thread.sleep(10000);                 // cada 4 segundos
                     } catch (InterruptedException ex) {
                         return;
                     }
@@ -176,13 +177,17 @@ public class WM_W {
                     System.out.println("ID no válido");
                     continue;
                 }
+                //Este le pregunte a la ia
+                if(!id.matches("WS-\\d{2}")){
+                    System.out.println("ID no válido");
+                    continue;
+                }
                 System.out.println("Añade la ciudad");
                 String ciudad= sc.nextLine().trim();
                 if(ciudad.isEmpty()){
                     System.out.println("Ciudad no válida");
                     continue;
                 }
-                //El put no se de donde se lo aha sacado
                 String anterior= mapa.put(id,ciudad);
                 if(anterior==null){
                     System.out.println("Añadida " + id + " en " + ciudad);

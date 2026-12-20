@@ -46,7 +46,7 @@ public class API_Central {
     private static final long MAX_SIN_NOTICIAS_MS = 6000;
 
     private final HttpServer server;
-    private final HttpClient clienteHttp = HttpClient.newHttpClient();
+    private final HttpClient clienteHttp = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final KafkaProducer<String, String> producer;
     //Ultima foto del estado que nos ha mandado la Central (null si todavia no ha llegado ninguna)
     private volatile JsonObject ultimoEstado = null;
@@ -198,6 +198,7 @@ public class API_Central {
             JsonObject cuerpo = new JsonObject();
             cuerpo.addProperty("credencial", credencial);
             HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(10))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(cuerpo.toString())).build();
             HttpResponse<String> response = clienteHttp.send(request, HttpResponse.BodyHandlers.ofString());
@@ -208,7 +209,7 @@ public class API_Central {
             return resp.get("valida").getAsBoolean();
         } catch (Exception e) {
             System.out.println("[API_Central] Registry no disponible");
-            return false;
+            throw new IllegalStateException("REGISTRY_NO_DISPONIBLE");
         }
     }
 
@@ -378,7 +379,15 @@ public class API_Central {
             return;
         }
         String ip = ex.getRemoteAddress().getAddress().getHostAddress();
-        if (!validarEnRegistry(wsId, credencial)) {
+        boolean valida;
+        try {
+            valida = validarEnRegistry(wsId, credencial);
+        } catch (IllegalStateException e) {
+            // El Registry no contesta: no es culpa de la credencial, así que no damos 401
+            error(ex, 503, "REGISTRY_NO_DISPONIBLE", "El Registry no responde, prueba más tarde");
+            return;
+        }
+        if (!valida) {
             JsonObject fallo = new JsonObject();
             fallo.addProperty("tipo", "AUTH_FAIL");
             fallo.addProperty("ws_id", wsId);
