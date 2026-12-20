@@ -37,8 +37,9 @@ public class WM_M {
     private static volatile boolean centralConectada = false;
     private static volatile boolean engineConectado = false;
 
-    // Control de consola para que no aparezcan mensajes mientras está activo el menú
+    // Control de consola:
     private static volatile boolean menuActivo = false;
+    private static volatile String ultimaFirmaEstado = null; // Firma para detectar cambios reales de estado
 
     // Tramas para la comuncicación del monitor con Central, una vez se haya autenticado:
     private static String tramaAveria() { return "LEAK|" + idWS; }
@@ -680,15 +681,22 @@ public class WM_M {
 
 
     /**
-     * Muestra el menú.
+     * Muestra el título.
      */
-    private static void mostrarMenu() {
+    private static void mostrarTitulo() {
         System.out.println("+---------------------------------------+");
         System.out.println("|       WATERING STATION: MONITOR       |");
-        System.out.println("+---------------------------------------+\n");
-
+        System.out.println("+---------------------------------------+");
         System.out.println("ID: " + idWS);
-        System.out.println("----------------------------------------\n");
+        System.out.println("----------------------------------------");
+    }
+
+
+
+    /**
+     * Muestra las opciones del menú.
+     */
+    private static void mostrarOpcionesMenu() {
         System.out.println("1. Registrar WS en Registry");
         System.out.println("2. Dar de baja WS en Registry");
         System.out.println("3. Autenticar / Reautenticar en Central");
@@ -700,13 +708,22 @@ public class WM_M {
 
 
     /**
+     * Muestra el completo llamando a mostrarEstado.
+     */
+    private static void mostrarMenu() {
+        mostrarEstado(true);
+    }
+
+
+
+    /**
      * LLeva a cabo el manejo de las opciones del menú.
      */
     private static void ejecutarBucleMenu() {
         Scanner scanner = new Scanner(System.in);
         while (true) {
             menuActivo = true;
-            mostrarMenu();
+            mostrarEstado(true);
             String opcion = scanner.nextLine().trim();
             menuActivo = false;
 
@@ -721,7 +738,7 @@ public class WM_M {
                     autenticacionCentral();
                     break;
                 case "4":
-                    mostrarEstado();
+                    mostrarEstado(true);
                     break;
                 case "5":
                     logAsync("Cerrando Monitor...");
@@ -759,22 +776,43 @@ public class WM_M {
 
 
     /**
-     * Función que muestra el estado de la WS en el monitor
+     * Funcioones que muestran el estado de la WS en el monitor
      */
     private static synchronized void mostrarEstado() {
-        String estado = averia ? "\u001B[31mAVERIADA\u001B[0m" : "\u001B[32mDISPONIBLE\u001B[0m"; // Pinta de colores dependiendo de si está averiada o no
+        mostrarEstado(false);
+    }
+
+    private static synchronized void mostrarEstado(boolean forzar) {
+        String firmaActual = idWS + "|" + ubicacion + "|" + registryUrl + "|"
+                + registrada + "|" + centralConectada + "|" + autenticada + "|"
+                + revocada + "|" + averia + "|" + engineConectado + "|"
+                + (claveSimetricaWS != null ? claveSimetricaWS : "");
+
+        if (!forzar && firmaActual.equals(ultimaFirmaEstado)) {
+            return;
+        }
+        ultimaFirmaEstado = firmaActual;
+
+        String estado = averia ? "\u001B[31mAVERIADA\u001B[0m" : "\u001B[32mDISPONIBLE\u001B[0m";
         String keyPreview = (claveSimetricaWS == null || claveSimetricaWS.isBlank())
                 ? "NO ASIGNADA"
                 : ("ACTIVA (" + claveSimetricaWS.substring(0, Math.min(6, claveSimetricaWS.length())) + "...)");
 
+        clear();
+        mostrarTitulo();
+
         System.out.println("-----------------------------------------");
         System.out.println(" WS " + idWS + " (" + ubicacion + ")");
         System.out.println(" Registry : " + registryUrl + " | Registrada: " + (registrada ? "SÍ" : "NO"));
-        System.out.println(" Central: " + (centralConectada ? "CONECTADA" : "SIN CONEXIÓN") + " | Autenticada: " + (autenticada ? "SÍ" : "NO"));
+        System.out.println(" Central  : " + (centralConectada ? "CONECTADA" : "SIN CONEXIÓN") + " | Autenticada: " + (autenticada ? "SÍ" : "NO"));
         System.out.println(" Clave Sim: " + keyPreview);
-        System.out.println(" Engine : " + (engineConectado ? "CONECTADO" : "NO CONECTADO"));
-        System.out.println(" Estado : " + estado);
+        System.out.println(" Engine   : " + (engineConectado ? "CONECTADO" : "NO CONECTADO"));
+        System.out.println(" Estado   : " + estado);
         System.out.println("-----------------------------------------");
+
+        if (menuActivo) {
+            mostrarOpcionesMenu();
+        }
     }
 
 
