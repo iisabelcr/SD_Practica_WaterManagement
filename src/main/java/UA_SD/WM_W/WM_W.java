@@ -122,7 +122,7 @@ public class WM_W {
 
                     }
                     try {
-                        Thread.sleep(10000);                 // cada 4 segundos
+                        Thread.sleep(4000);                 // cada 4 segundos
                     } catch (InterruptedException ex) {
                         return;
                     }
